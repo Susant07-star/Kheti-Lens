@@ -12,6 +12,7 @@ import { VoiceQaLedgerStep } from "@/components/VoiceQaLedgerStep";
 import { t } from "@/data/i18n";
 import { PILOT_CROP } from "@/data/pilot-crop";
 import { LiveVoiceSessionClient } from "@/lib/client/live-voice-client";
+import type { LiveConnectionState } from "@/types/live";
 import {
   deleteOfflineCase,
   listOfflineCases,
@@ -23,6 +24,7 @@ import type {
   AgricultureContactsContextData,
   ContextEnvelope,
   NearbyReportsContextData,
+  SoilResearchResult,
   WeatherContextData,
 } from "@/types/context";
 import {
@@ -67,6 +69,9 @@ export default function KhetiLensApp() {
   const [agricultureContactsLoading, setAgricultureContactsLoading] =
     useState(false);
   const agricultureContactsRequestId = useRef(0);
+  const [soilResearch, setSoilResearch] = useState<SoilResearchResult | null>(
+    null
+  );
 
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
@@ -76,6 +81,7 @@ export default function KhetiLensApp() {
   const liveClientRef = useRef<LiveVoiceSessionClient | null>(null);
   const activeTurnSpeakerRef = useRef<"farmer" | "assistant" | null>(null);
   const injectedWeatherKeyRef = useRef<string | null>(null);
+  const soilResearchRequestIdRef = useRef(0);
 
   const [evidenceFrames, setEvidenceFrames] = useState<CapturedEvidenceFrame[]>(
     []
@@ -115,6 +121,12 @@ export default function KhetiLensApp() {
       };
     }
   }, []);
+
+  useEffect(() => {
+    if (soilResearch) {
+      console.log("Selected location soil research:", soilResearch);
+    }
+  }, [soilResearch]);
 
   const appendLedger = useCallback(
     (entry: Omit<EvidenceLedgerEntry, "id" | "timestamp">) => {
@@ -309,6 +321,44 @@ export default function KhetiLensApp() {
     [appendLedger]
   );
 
+  const fetchSoilResearchForArea = useCallback(
+    async (areaToQuery: UiConfirmedArea) => {
+      const requestId = ++soilResearchRequestIdRef.current;
+      setSoilResearch(null);
+      if (areaToQuery.mode === "VISUAL_ONLY") return;
+
+      try {
+        const res = await fetch("/api/research/soil", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            area: toBackendConfirmedArea(areaToQuery),
+          }),
+        });
+        const responseBody = await res.json();
+        if (!res.ok) {
+          throw new Error(
+            typeof responseBody.error === "string"
+              ? responseBody.error
+              : `Soil research API HTTP ${res.status}`
+          );
+        }
+
+        if (requestId === soilResearchRequestIdRef.current) {
+          setSoilResearch(responseBody as SoilResearchResult);
+        }
+      } catch (error) {
+        if (requestId === soilResearchRequestIdRef.current) {
+          console.error(
+            "Could not fetch soil research for selected location.",
+            error
+          );
+        }
+      }
+    },
+    []
+  );
+
   const handleConfirmArea = (area: UiConfirmedArea) => {
     setConfirmedArea(area);
     appendLedger({
@@ -319,6 +369,7 @@ export default function KhetiLensApp() {
     void fetchWeatherForArea(area);
     void fetchNearbyReportsForArea(area);
     void fetchAgricultureContactsForArea(area);
+    void fetchSoilResearchForArea(area);
   };
 
   const handleFrameCaptured = useCallback(

@@ -137,6 +137,20 @@ export interface AgricultureContactsContextData {
   generic_referral_note: string;
 }
 
+export interface SoilResearchSource {
+  title: string;
+  url: string;
+  content: string;
+}
+
+export interface SoilResearchResult {
+  location: string;
+  query: string;
+  answer: string | null;
+  sources: SoilResearchSource[];
+  retrieved_at: string;
+}
+
 export interface LocalContextBundle {
   weather: ContextEnvelope<WeatherContextData>;
   nearby_reports: ContextEnvelope<NearbyReportsContextData>;
