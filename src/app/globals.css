@@ -1,1 +1,66 @@
 @import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", "Nirmala UI", "Mangal", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --forest-deep: #0f3d2e;
+  --forest-mid: #175943;
+  --leaf-bright: #2e8b57;
+  --earth-bg: #f6f4ed;
+  --earth-card: #fffdf8;
+  --earth-border: #e3dfd3;
+  --terracotta: #c85a2b;
+  --harvest-gold: #c98617;
+}
+
+body {
+  font-family: "Plus Jakarta Sans", "Noto Sans Devanagari", "Nirmala UI", system-ui, sans-serif;
+  background-color: var(--earth-bg);
+  background-image:
+    radial-gradient(circle at 12% 0%, rgba(23, 89, 67, 0.08), transparent 36%),
+    radial-gradient(circle at 92% 10%, rgba(200, 90, 43, 0.06), transparent 30%);
+  background-attachment: fixed;
+}
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--forest-deep);
+  outline-offset: 2px;
+}
+
+@keyframes pulseRing {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.96);
+    opacity: 0.9;
+  }
+}
+
+.reticle-pulse {
+  animation: pulseRing 1.3s ease-in-out infinite;
+}
+
+/* Smooth custom scrollbars for evidence ledger */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cfc9b8;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a08a;
+}
