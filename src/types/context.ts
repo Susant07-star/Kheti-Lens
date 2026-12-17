@@ -1,0 +1,136 @@
+export type GeographicResolution =
+  | "precise_gps_5km"
+  | "ward"
+  | "municipality"
+  | "district"
+  | "area_model_grid"
+  | "none";
+
+export interface PreciseGpsArea {
+  mode: "precise_gps";
+  coordinates: {
+    latitude: number;
+    longitude: number;
+  };
+  district?: string;
+  municipality?: string;
+  ward?: string;
+  confirmed_at: string;
+  consent_for_nearby_5km_query: boolean;
+}
+
+export interface ApproximateRepresentativePoint {
+  latitude: number;
+  longitude: number;
+  source: string;
+  is_approximate: true;
+}
+
+export interface ManualLocalityArea {
+  mode: "manual_locality";
+  district: string;
+  municipality: string;
+  ward?: string;
+  locality_label?: string;
+  representative_point?: ApproximateRepresentativePoint;
+  elevation_m?: {
+    value: number;
+    source: string;
+  };
+  confirmed_at: string;
+}
+
+export interface UnspecifiedArea {
+  mode: "none";
+}
+
+export type ConfirmedArea =
+  | PreciseGpsArea
+  | ManualLocalityArea
+  | UnspecifiedArea;
+
+export type ContextSourceStatus =
+  | "loading"
+  | "available"
+  | "stale"
+  | "unavailable"
+  | "no_verified_report"
+  | "no_verified_contact";
+
+export interface ContextEnvelope<TData> {
+  source: string;
+  retrieved_at: string | null;
+  valid_time: string | null;
+  geographic_resolution: GeographicResolution;
+  status: ContextSourceStatus;
+  data: TData | null;
+  error_message?: string;
+  is_demo_data?: boolean;
+}
+
+export interface DailyWeatherForecastItem {
+  date: string;
+  temp_max_c: number | null;
+  temp_min_c: number | null;
+  precipitation_sum_mm: number | null;
+}
+
+export interface WeatherContextData {
+  current: {
+    temperature_c: number | null;
+    relative_humidity_pct: number | null;
+    precipitation_mm: number | null;
+    observed_at: string;
+  };
+  daily_forecast: DailyWeatherForecastItem[];
+}
+
+export interface NearbyReportsContextData {
+  scope_type: "consented_5km_radius" | "administrative_area";
+  scope_label: string;
+  window_days: number;
+  report_count: number;
+  summary_note?: string;
+}
+
+export interface SeasonalAlertItem {
+  title: string;
+  summary: string;
+  citation_url: string;
+  citation_title: string;
+  published_or_retrieved_at: string;
+  crop_scope: string;
+  geographic_scope: string;
+  grounding_status: "grounded" | "unverified";
+}
+
+export interface SeasonalAlertsContextData {
+  model_used: string;
+  alerts: SeasonalAlertItem[];
+}
+
+export interface AgricultureContactItem {
+  organization_name: string;
+  person_or_office_name: string;
+  role?: string;
+  service_area: string;
+  phone_display: string | null;
+  phone_e164: string | null;
+  source_url: string;
+  source_title: string;
+  retrieved_at: string;
+  verification_status: "verified" | "unverified";
+}
+
+export interface AgricultureContactsContextData {
+  model_used: string;
+  contacts: AgricultureContactItem[];
+  generic_referral_note: string;
+}
+
+export interface LocalContextBundle {
+  weather: ContextEnvelope<WeatherContextData>;
+  nearby_reports: ContextEnvelope<NearbyReportsContextData>;
+  seasonal_alerts: ContextEnvelope<SeasonalAlertsContextData>;
+  agriculture_contacts: ContextEnvelope<AgricultureContactsContextData>;
+}
