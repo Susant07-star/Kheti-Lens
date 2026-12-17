@@ -28,6 +28,10 @@ Location-aware, voice-first Nepali-English crop triage and referral assistant bu
 - `npm test` — Run unit and route tests with Vitest
 - `npm run build` — Create a production build
 
+## PWA and offline behavior
+
+The app can be installed from a supported browser when served over HTTPS (or localhost). If a page navigation fails offline, the service worker shows a static connection notice; it does not cache the app workflow, farmer data, or media, and crop consultation is unavailable until the connection returns.
+
 ## Directory Structure
 
 - `src/app/` — Next.js App Router pages, layouts, and styles
