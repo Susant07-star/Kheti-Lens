@@ -42,12 +42,19 @@ export default function SiteNavbar({
   return (
     <header className="site-header">
       <nav className="nav-shell" aria-label="Primary navigation">
-        <Link className="brand" href="#top" aria-label="Kheti Lens home">
+        <Link
+          className="brand"
+          href="#top"
+          aria-label={language === "np" ? "खेती लेन्स गृहपृष्ठ" : "Kheti Lens home"}
+        >
           <span className="brand-leaf" aria-hidden="true">
             <i />
             <i />
           </span>
-          <span className="brand-name">Kheti <b>Lens</b></span>
+          <span className="brand-name">
+            {language === "np" ? "खेती" : "Kheti"}{" "}
+            <b>{language === "np" ? "लेन्स" : "Lens"}</b>
+          </span>
         </Link>
 
         <div className="desktop-navigation">

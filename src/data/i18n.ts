@@ -36,7 +36,7 @@ export const UI_COPY = {
     disclaimerShort: "Guidance only — confirm with a JTA.",
   },
   ne: {
-    appName: "कृषिदृष्टि",
+    appName: "खेती लेन्स",
     pilotChip: "गोलभेडा पाइलट",
     heroTitle: "बाली देखाउनुहोस्। सुरक्षित कदम पाउनुहोस्।",
     heroSub: "आवाजसहित बाली जाँच · JTA को सहयोगी",
