@@ -21,6 +21,9 @@ describe("parseNepalPhoneCandidate & doesSourceTextContainPhone", () => {
       comparableSubscriberDigits: "6520054",
       e164: "+97756520054",
     });
+    expect(parseNepalPhoneCandidate("977061451250")?.display).toBe(
+      "+977 61 451250"
+    );
 
     const govHtml = `
       <html>
@@ -50,54 +53,44 @@ describe("fetchAgricultureContactsContext", () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);
 
-      if (url.includes("generativelanguage.googleapis.com")) {
-        // Confirm exact farmer GPS coordinates are never leaked into contact search prompt.
+      if (url === "https://api.tavily.com/search") {
         const body = JSON.parse(String(init?.body ?? "{}"));
-        const promptText = String(body?.contents?.[0]?.parts?.[0]?.text ?? "");
-        expect(promptText).not.toContain("27.6833");
-        expect(promptText).not.toContain("84.4333");
-        expect(promptText).toContain("Bharatpur, Chitwan District, Nepal");
+        const headers = new Headers(init?.headers);
+        expect(headers.get("Authorization")).toBe("Bearer test-tavily-key");
+        expect(body.query).toContain("Bharatpur, Chitwan District, Nepal");
+        expect(JSON.stringify(body)).not.toContain("27.6833");
+        expect(JSON.stringify(body)).not.toContain("84.4333");
+        expect(body.search_depth).toBe("basic");
+        expect(body.include_raw_content).toBe("text");
 
         return new Response(
           JSON.stringify({
-            modelVersion: "gemini-2.5-flash",
-            candidates: [
+            results: [
               {
-                content: {
-                  parts: [
-                    {
-                      text: JSON.stringify({
-                        contacts: [
-                          {
-                            organization_name:
-                              "Bharatpur Metropolitan City Agriculture Section (Krishi Shakha)",
-                            person_or_office_name: "Municipal Agriculture Helpdesk",
-                            role: "Municipal Krishi Shakha",
-                            service_area: "Bharatpur, Chitwan",
-                            phone_display: "056-520054",
-                            source_url: "https://bharatpurmun.gov.np/en/contact",
-                            source_title: "Bharatpur Metropolitan City Contact",
-                          },
-                          {
-                            organization_name: "Agriculture Knowledge Center Chitwan",
-                            person_or_office_name: "Information Officer",
-                            service_area: "Chitwan District",
-                            phone_display: "056-599999",
-                            source_url: "https://akcchitwan.bagamati.gov.np/contact",
-                            source_title: "AKC Chitwan",
-                          },
-                          {
-                            organization_name: "Unverified External Listing",
-                            phone_display: "9800000000",
-                            source_url: "https://example.com/contact",
-                            source_title: "External Listing",
-                          },
-                        ],
-                      }),
-                    },
-                  ],
-                },
-                groundingMetadata: { groundingChunks: [] },
+                title: "Welcome | Bharatpur Metropolitan City Agriculture Section",
+                url: "https://bharatpurmun.gov.np/en/contact",
+                content: "Official agriculture services for Bharatpur, Chitwan.",
+                raw_content: "Agriculture Section phone 056-520054",
+              },
+              {
+                title: "Agriculture Knowledge Center Chitwan",
+                url: "https://akcchitwan.bagamati.gov.np/contact",
+                content: "Agriculture services for Chitwan District.",
+                raw_content:
+                  "Agriculture Knowledge Center Chitwan. Phone: 056-599999",
+              },
+              {
+                title:
+                  "Livestock Research, Development and Training Center | Pokhara",
+                url: "https://lrdtc.gandaki.gov.np/contact",
+                content:
+                  "Livestock research and agriculture services in Kaski.",
+                raw_content: "Agriculture office, Pokhara",
+              },
+              {
+                title: "Fake Agriculture Office",
+                url: "https://bharatpur.gov.np.example.com/contact",
+                content: "Agriculture services for Bharatpur, Chitwan.",
               },
             ],
           }),
@@ -107,15 +100,14 @@ describe("fetchAgricultureContactsContext", () => {
 
       if (url === "https://bharatpurmun.gov.np/en/contact") {
         return new Response(
-          "<html><body>Agriculture Section Tel: ०५६-५२००५४</body></html>",
+          '<html><body>Agriculture Section <a href="tel:+97756520054">Call</a></body></html>',
           { status: 200 }
         );
       }
 
       if (url === "https://akcchitwan.bagamati.gov.np/contact") {
-        // Page does NOT contain 056-599999 -> must stay unverified with phone_e164: null!
         return new Response(
-          "<html><body>General Office Page without that number</body></html>",
+          "<html><body>Agriculture Knowledge Center Chitwan</body></html>",
           { status: 200 }
         );
       }
@@ -153,15 +145,14 @@ describe("fetchAgricultureContactsContext", () => {
       fetchImpl: fetchMock,
       now: fixedNow,
       env: {
-        GEMINI_API_KEYS: "key-1",
-        GEMINI_TRIAGE_PRIMARY_MODEL: "gemini-4-hydrogen",
+        TAVILY_API_KEY: "test-tavily-key",
       },
     });
 
     expect(envelope.source).toBe(AGRICULTURE_CONTACTS_SOURCE);
     expect(envelope.status).toBe("available");
     expect(envelope.geographic_resolution).toBe("ward");
-    expect(envelope.data?.model_used).toBe("gemini-2.5-flash");
+    expect(envelope.data?.research_provider).toBe("Tavily Search");
     expect(envelope.data?.contacts).toHaveLength(2);
     expect(
       fetchMock.mock.calls.some(
@@ -170,6 +161,9 @@ describe("fetchAgricultureContactsContext", () => {
     ).toBe(false);
 
     const verifiedContact = envelope.data!.contacts[0];
+    expect(verifiedContact.organization_name).toBe(
+      "Bharatpur Metropolitan City Agriculture Section"
+    );
     expect(verifiedContact.verification_status).toBe("verified");
     expect(verifiedContact.phone_e164).toBe("+97756520054");
     expect(verifiedContact.office_location).toEqual({
@@ -183,25 +177,32 @@ describe("fetchAgricultureContactsContext", () => {
 
     const unverifiedContact = envelope.data!.contacts[1];
     expect(unverifiedContact.verification_status).toBe("unverified");
+    expect(unverifiedContact.phone_display).toBe("056-599999");
     expect(unverifiedContact.phone_e164).toBeNull();
+    expect(unverifiedContact.service_area).toBe("Chitwan District");
     expect(unverifiedContact.office_location).toBeUndefined();
   });
 
-  it("returns status no_verified_contact with generic referral when no phone can be verified against its source", async () => {
+  it("returns status no_verified_contact when a local official listing has no source-verified phone", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input);
-      if (url.includes("generativelanguage.googleapis.com")) {
+      if (url === "https://api.tavily.com/search") {
         return new Response(
           JSON.stringify({
-            modelVersion: "gemini-3.8-flash",
-            candidates: [
+            results: [
               {
-                content: {
-                  parts: [{ text: '{"contacts": []}' }],
-                },
+                title: "Agriculture Knowledge Center Kavrepalanchok",
+                url: "https://akc.kavrepalanchok.gov.np/contact",
+                content: "Official agriculture office for Kavrepalanchok District.",
               },
             ],
           }),
+          { status: 200 }
+        );
+      }
+      if (url === "https://akc.kavrepalanchok.gov.np/contact") {
+        return new Response(
+          "<html><body>Agriculture Knowledge Center Kavrepalanchok</body></html>",
           { status: 200 }
         );
       }
@@ -218,17 +219,87 @@ describe("fetchAgricultureContactsContext", () => {
     const envelope = await fetchAgricultureContactsContext(manualArea, {
       fetchImpl: fetchMock,
       now: fixedNow,
-      env: { GEMINI_API_KEYS: "key-1" },
+      env: { TAVILY_API_KEY: "test-tavily-key" },
     });
 
     expect(envelope.status).toBe("no_verified_contact");
-    expect(envelope.data?.contacts).toEqual([]);
+    expect(envelope.data?.contacts).toHaveLength(1);
+    expect(envelope.data?.contacts[0].phone_e164).toBeNull();
+    expect(envelope.data?.contacts[0].verification_status).toBe("unverified");
     expect(envelope.data?.generic_referral_note).toContain(
       "Panchkhal Municipality"
     );
     expect(envelope.data?.generic_referral_note).toContain(
       "Kavrepalanchok Agriculture Knowledge Center"
     );
+  });
+
+  it("returns an explicit unavailable state when the server-only Tavily key is missing", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      { fetchImpl: fetchMock, now: fixedNow, env: {} }
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(envelope.status).toBe("unavailable");
+    expect(envelope.error_message).toContain("TAVILY_API_KEY");
+  });
+
+  it("surfaces Tavily rate limits and retry timing without retrying", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("rate limited", {
+        status: 429,
+        headers: { "Retry-After": "12" },
+      })
+    );
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: { TAVILY_API_KEY: "test-tavily-key" },
+      }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(envelope.status).toBe("unavailable");
+    expect(envelope.error_message).toContain("HTTP 429");
+    expect(envelope.error_message).toContain("Retry-After: 12");
+  });
+
+  it("explains how to recover when Tavily rejects the configured key without exposing it", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response("unauthorized", { status: 401 })
+    );
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: { TAVILY_API_KEY: "test-tavily-key" },
+      }
+    );
+
+    expect(envelope.status).toBe("unavailable");
+    expect(envelope.error_message).toContain("TAVILY_API_KEY");
+    expect(envelope.error_message).toContain("restart Next.js");
+    expect(envelope.error_message).not.toContain("test-tavily-key");
   });
 
   it("returns unavailable for visual-only mode or GPS without administrative locality", async () => {
@@ -278,18 +349,11 @@ describe("POST /api/research/contacts", () => {
   });
 
   it("returns 200 with normalized agriculture contacts envelope and no-store header", async () => {
-    vi.stubEnv("GEMINI_API_KEYS", "test-key-1");
+    vi.stubEnv("TAVILY_API_KEY", "test-tavily-key");
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(
-        JSON.stringify({
-          modelVersion: "gemini-2.5-flash",
-          candidates: [
-            {
-              content: { parts: [{ text: '{"contacts": []}' }] },
-            },
-          ],
-        }),
+        JSON.stringify({ results: [] }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )
     );
@@ -314,5 +378,7 @@ describe("POST /api/research/contacts", () => {
     const payload = await response.json();
     expect(payload.status).toBe("no_verified_contact");
     expect(payload.data.generic_referral_note).toContain("Rajapur Municipality");
+    const requestHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
+    expect(requestHeaders.get("Authorization")).toBe("Bearer test-tavily-key");
   });
 });

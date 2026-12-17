@@ -121,7 +121,7 @@ export interface AgricultureContactItem {
   organization_name: string;
   person_or_office_name: string;
   role?: string;
-  service_area: string;
+  service_area: string | null;
   phone_display: string | null;
   phone_e164: string | null;
   source_url: string;
@@ -132,7 +132,7 @@ export interface AgricultureContactItem {
 }
 
 export interface AgricultureContactsContextData {
-  model_used: string;
+  research_provider: string;
   contacts: AgricultureContactItem[];
   generic_referral_note: string;
 }
