@@ -65,13 +65,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isHttpsUrl(value: unknown): value is string {
+function isOfficialGovernmentUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.trim().length === 0) {
     return false;
   }
   try {
     const parsed = new URL(value.trim());
-    return parsed.protocol === "https:";
+    const hostname = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port &&
+      (hostname === "gov.np" || hostname.endsWith(".gov.np"))
+    );
   } catch {
     return false;
   }

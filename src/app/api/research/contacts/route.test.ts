@@ -154,6 +154,11 @@ describe("fetchAgricultureContactsContext", () => {
     expect(envelope.geographic_resolution).toBe("ward");
     expect(envelope.data?.research_provider).toBe("Tavily Search");
     expect(envelope.data?.contacts).toHaveLength(2);
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === "https://example.com/contact"
+      )
+    ).toBe(false);
 
     const verifiedContact = envelope.data!.contacts[0];
     expect(verifiedContact.organization_name).toBe(
