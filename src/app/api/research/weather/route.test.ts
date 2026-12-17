@@ -1,0 +1,365 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchOpenMeteoWeatherContext,
+  OPEN_METEO_APPROXIMATE_LOCALITY_SOURCE,
+  OPEN_METEO_MODEL_SOURCE,
+} from "@/lib/server/open-meteo";
+import type { ConfirmedArea } from "@/types/context";
+import { POST } from "./route";
+
+const SAMPLE_OPEN_METEO_RESPONSE = {
+  latitude: 27.6875,
+  longitude: 84.4375,
+  elevation: 205.0,
+  current: {
+    time: "2026-12-17T15:30",
+    temperature_2m: 22.4,
+    relative_humidity_2m: 67,
+    precipitation: 0.0,
+  },
+  daily: {
+    time: [
+      "2026-12-17",
+      "2026-12-18",
+      "2026-12-19",
+      "2026-12-20",
+      "2026-12-21",
+      "2026-12-22",
+      "2026-12-23",
+    ],
+    temperature_2m_max: [24.1, 23.8, 22.9, 23.0, 23.5, 24.0, 23.7],
+    temperature_2m_min: [11.5, 11.0, 10.8, 10.4, 10.9, 11.2, 11.1],
+    precipitation_sum: [0.0, 0.2, 1.4, 0.0, 0.0, 0.0, 0.0],
+  },
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("fetchOpenMeteoWeatherContext", () => {
+  const fixedNow = () => new Date("2026-12-17T09:50:00.000Z");
+
+  it("normalizes current weather and 7-day forecast for precise_gps without exposing elevation telemetry", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify(SAMPLE_OPEN_METEO_RESPONSE), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    const area: ConfirmedArea = {
+      mode: "precise_gps",
+      coordinates: {
+        latitude: 27.6833,
+        longitude: 84.4333,
+      },
+      district: "Chitwan",
+      municipality: "Bharatpur",
+      confirmed_at: "2026-12-17T09:49:00.000Z",
+      consent_for_nearby_5km_query: true,
+    };
+
+    const envelope = await fetchOpenMeteoWeatherContext(area, {
+      fetchImpl: fetchMock,
+      now: fixedNow,
+      env: {},
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const requestedUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    expect(requestedUrl.origin + requestedUrl.pathname).toBe(
+      "https://api.open-meteo.com/v1/forecast"
+    );
+    expect(requestedUrl.searchParams.get("latitude")).toBe("27.6833");
+    expect(requestedUrl.searchParams.get("longitude")).toBe("84.4333");
+    expect(requestedUrl.searchParams.get("forecast_days")).toBe("7");
+    expect(requestedUrl.searchParams.get("current")).toBe(
+      "temperature_2m,relative_humidity_2m,precipitation"
+    );
+
+    expect(envelope).toEqual({
+      source: OPEN_METEO_MODEL_SOURCE,
+      retrieved_at: "2026-12-17T09:50:00.000Z",
+      valid_time: "2026-12-17T15:30",
+      geographic_resolution: "area_model_grid",
+      status: "available",
+      data: {
+        current: {
+          temperature_c: 22.4,
+          relative_humidity_pct: 67,
+          precipitation_mm: 0,
+          observed_at: "2026-12-17T15:30",
+        },
+        daily_forecast: [
+          {
+            date: "2026-12-17",
+            temp_max_c: 24.1,
+            temp_min_c: 11.5,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-18",
+            temp_max_c: 23.8,
+            temp_min_c: 11,
+            precipitation_sum_mm: 0.2,
+          },
+          {
+            date: "2026-12-19",
+            temp_max_c: 22.9,
+            temp_min_c: 10.8,
+            precipitation_sum_mm: 1.4,
+          },
+          {
+            date: "2026-12-20",
+            temp_max_c: 23,
+            temp_min_c: 10.4,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-21",
+            temp_max_c: 23.5,
+            temp_min_c: 10.9,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-22",
+            temp_max_c: 24,
+            temp_min_c: 11.2,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-23",
+            temp_max_c: 23.7,
+            temp_min_c: 11.1,
+            precipitation_sum_mm: 0,
+          },
+        ],
+      },
+    });
+    expect(envelope.data).not.toHaveProperty("elevation");
+  });
+
+  it("uses approximate locality source label for manual_locality with representative_point", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify(SAMPLE_OPEN_METEO_RESPONSE), {
+        status: 200,
+      })
+    );
+
+    const area: ConfirmedArea = {
+      mode: "manual_locality",
+      district: "Bardiya",
+      municipality: "Rajapur",
+      ward: "9",
+      representative_point: {
+        latitude: 28.434,
+        longitude: 81.095,
+        source: "Nepal administrative locality reference table",
+        is_approximate: true,
+      },
+      confirmed_at: "2026-12-17T09:49:00.000Z",
+    };
+
+    const envelope = await fetchOpenMeteoWeatherContext(area, {
+      fetchImpl: fetchMock,
+      now: fixedNow,
+      env: {},
+    });
+
+    expect(envelope.status).toBe("available");
+    expect(envelope.source).toBe(OPEN_METEO_APPROXIMATE_LOCALITY_SOURCE);
+    expect(envelope.geographic_resolution).toBe("area_model_grid");
+  });
+
+  it("returns unavailable without calling Open-Meteo when manual_locality lacks representative coordinates or mode is none", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const manualWithoutCoords: ConfirmedArea = {
+      mode: "manual_locality",
+      district: "Kaski",
+      municipality: "Pokhara",
+      ward: "16",
+      confirmed_at: "2026-12-17T09:49:00.000Z",
+    };
+
+    const manualResult = await fetchOpenMeteoWeatherContext(
+      manualWithoutCoords,
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: {},
+      }
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(manualResult.status).toBe("unavailable");
+    expect(manualResult.geographic_resolution).toBe("ward");
+    expect(manualResult.data).toBeNull();
+
+    const visualOnlyResult = await fetchOpenMeteoWeatherContext(
+      { mode: "none" },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: {},
+      }
+    );
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(visualOnlyResult).toMatchObject({
+      status: "unavailable",
+      geographic_resolution: "none",
+      retrieved_at: null,
+      valid_time: null,
+      data: null,
+    });
+  });
+
+  it("returns explicit unavailable state without leaking coordinates on upstream HTTP, timeout, or schema failure", async () => {
+    const area: ConfirmedArea = {
+      mode: "precise_gps",
+      coordinates: {
+        latitude: 27.7172,
+        longitude: 85.324,
+      },
+      confirmed_at: "2026-12-17T09:49:00.000Z",
+      consent_for_nearby_5km_query: false,
+    };
+
+    const httpErrorFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("Service Unavailable", { status: 503 }));
+    const httpErrorResult = await fetchOpenMeteoWeatherContext(area, {
+      fetchImpl: httpErrorFetch,
+      now: fixedNow,
+      env: {},
+    });
+    expect(httpErrorResult.status).toBe("unavailable");
+    expect(httpErrorResult.data).toBeNull();
+    expect(httpErrorResult.error_message).toContain("HTTP 503");
+
+    const timeoutError = new Error(
+      "Timed out fetching https://api.open-meteo.com/v1/forecast?latitude=27.7172&longitude=85.324"
+    );
+    timeoutError.name = "TimeoutError";
+    const timeoutFetch = vi.fn<typeof fetch>().mockRejectedValue(timeoutError);
+    const timeoutResult = await fetchOpenMeteoWeatherContext(area, {
+      fetchImpl: timeoutFetch,
+      now: fixedNow,
+      env: {},
+    });
+    expect(timeoutResult.status).toBe("unavailable");
+    expect(timeoutResult.data).toBeNull();
+    expect(timeoutResult.error_message).toBe(
+      "Open-Meteo weather request timed out."
+    );
+    expect(timeoutResult.error_message).not.toContain("27.7172");
+
+    const malformedFetch = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          current: { time: "2026-12-17T15:30", temperature_2m: 20 },
+          daily: { time: ["2026-12-17"], temperature_2m_max: [] },
+        }),
+        { status: 200 }
+      )
+    );
+    const malformedResult = await fetchOpenMeteoWeatherContext(area, {
+      fetchImpl: malformedFetch,
+      now: fixedNow,
+      env: {},
+    });
+    expect(malformedResult.status).toBe("unavailable");
+    expect(malformedResult.data).toBeNull();
+  });
+});
+
+describe("POST /api/research/weather", () => {
+  it("rejects malformed JSON, out-of-range coordinates, and non-approximate manual representative points with HTTP 400", async () => {
+    const badJsonRes = await POST(
+      new Request("http://localhost/api/research/weather", {
+        method: "POST",
+        body: "{not-json",
+      })
+    );
+    expect(badJsonRes.status).toBe(400);
+    expect(badJsonRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(await badJsonRes.json()).toMatchObject({ code: "INVALID_JSON" });
+
+    const outOfRangeRes = await POST(
+      new Request("http://localhost/api/research/weather", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          area: {
+            mode: "precise_gps",
+            coordinates: { latitude: 105, longitude: 85.3 },
+            confirmed_at: "2026-12-17T09:49:00.000Z",
+            consent_for_nearby_5km_query: false,
+          },
+        }),
+      })
+    );
+    expect(outOfRangeRes.status).toBe(400);
+    expect(await outOfRangeRes.json()).toMatchObject({
+      code: "OUT_OF_RANGE_COORDINATES",
+    });
+
+    const nonApproxManualRes = await POST(
+      new Request("http://localhost/api/research/weather", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          area: {
+            mode: "manual_locality",
+            district: "Bardiya",
+            municipality: "Rajapur",
+            representative_point: {
+              latitude: 28.434,
+              longitude: 81.095,
+              source: "Locality lookup",
+              is_approximate: false,
+            },
+            confirmed_at: "2026-12-17T09:49:00.000Z",
+          },
+        }),
+      })
+    );
+    expect(nonApproxManualRes.status).toBe(400);
+    expect(await nonApproxManualRes.json()).toMatchObject({
+      code: "REPRESENTATIVE_POINT_MUST_BE_APPROXIMATE",
+    });
+  });
+
+  it("returns 200 with normalized weather envelope and no-store header for valid requests", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify(SAMPLE_OPEN_METEO_RESPONSE), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    const response = await POST(
+      new Request("http://localhost/api/research/weather", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          area: {
+            mode: "precise_gps",
+            coordinates: { latitude: 27.6833, longitude: 84.4333 },
+            confirmed_at: "2026-12-17T09:49:00.000Z",
+            consent_for_nearby_5km_query: true,
+          },
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const payload = await response.json();
+    expect(payload.status).toBe("available");
+    expect(payload.geographic_resolution).toBe("area_model_grid");
+    expect(payload.data.daily_forecast).toHaveLength(7);
+  });
+});
