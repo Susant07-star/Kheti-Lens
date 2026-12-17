@@ -8,7 +8,6 @@ import {
   MapPin,
   Mic,
   Settings2,
-  Sparkles,
 } from "lucide-react";
 import { t } from "@/data/i18n";
 import {
@@ -192,10 +191,6 @@ export function AreaConsentStep({
       {/* Compact Clean Hero */}
       <section className="rounded-3xl bg-gradient-to-br from-[#0F3D2E] to-[#1B634B] p-5 text-white shadow-md">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-100">
-            <Sparkles className="h-3 w-3 text-amber-300" />
-            {copy.pilotChip}
-          </span>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-100">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
@@ -245,8 +240,8 @@ export function AreaConsentStep({
                 {confirmedArea.mode === "MANUAL_AREA" && (
                   <div className="text-[10px] text-stone-500">
                     {language === "ne"
-                      ? "पालिकाको अनुमानित प्रतिनिधि बिन्दु (खेतको ठ्याक्कै GPS होइन)"
-                      : "Approximate municipality representative point (not exact farm GPS)"}
+                      ? "पालिका क्षेत्र मात्र हो, खेतको ठ्याक्कै ठाउँ होइन।"
+                      : "Approximate area, not your exact field."}
                   </div>
                 )}
               </div>
@@ -413,8 +408,8 @@ export function AreaConsentStep({
             </div>
             <div className="text-[11px] text-stone-500">
               {language === "ne"
-                ? "≤१ FPS क्यामेरा र आवाज AI जाँचका लागि मात्र"
-                : "≤1 FPS camera frames & voice for live AI guidance"}
+                ? "आवाज, क्यामेराका दृश्य र टिपोट AI जाँच तथा अन्तिम निष्कर्षका लागि पठाइन्छन्।"
+                : "Your voice, camera views, and notes go to AI for guidance and final review."}
             </div>
           </div>
           <input

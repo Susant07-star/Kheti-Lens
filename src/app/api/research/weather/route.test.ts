@@ -26,10 +26,25 @@ const SAMPLE_OPEN_METEO_RESPONSE = {
       "2026-12-21",
       "2026-12-22",
       "2026-12-23",
+      "2026-12-24",
+      "2026-12-25",
+      "2026-12-26",
+      "2026-12-27",
+      "2026-12-28",
+      "2026-12-29",
+      "2026-12-30",
     ],
-    temperature_2m_max: [24.1, 23.8, 22.9, 23.0, 23.5, 24.0, 23.7],
-    temperature_2m_min: [11.5, 11.0, 10.8, 10.4, 10.9, 11.2, 11.1],
-    precipitation_sum: [0.0, 0.2, 1.4, 0.0, 0.0, 0.0, 0.0],
+    temperature_2m_max: [
+      24.1, 23.8, 22.9, 23.0, 23.5, 24.0, 23.7, 23.9, 24.2, 24.5, 24.1, 23.8,
+      23.6, 23.4,
+    ],
+    temperature_2m_min: [
+      11.5, 11.0, 10.8, 10.4, 10.9, 11.2, 11.1, 11.3, 11.4, 11.5, 11.1, 10.9,
+      10.8, 10.7,
+    ],
+    precipitation_sum: [
+      0.0, 0.2, 1.4, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.3, 0.0, 0.0, 0.0,
+    ],
   },
 };
 
@@ -40,7 +55,7 @@ afterEach(() => {
 describe("fetchOpenMeteoWeatherContext", () => {
   const fixedNow = () => new Date("2026-12-17T09:50:00.000Z");
 
-  it("normalizes current weather and 7-day forecast for precise_gps without exposing elevation telemetry", async () => {
+  it("normalizes current weather and 14-day forecast for precise_gps without exposing elevation telemetry", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(JSON.stringify(SAMPLE_OPEN_METEO_RESPONSE), {
         status: 200,
@@ -73,7 +88,7 @@ describe("fetchOpenMeteoWeatherContext", () => {
     );
     expect(requestedUrl.searchParams.get("latitude")).toBe("27.6833");
     expect(requestedUrl.searchParams.get("longitude")).toBe("84.4333");
-    expect(requestedUrl.searchParams.get("forecast_days")).toBe("7");
+    expect(requestedUrl.searchParams.get("forecast_days")).toBe("14");
     expect(requestedUrl.searchParams.get("current")).toBe(
       "temperature_2m,relative_humidity_2m,precipitation"
     );
@@ -132,6 +147,48 @@ describe("fetchOpenMeteoWeatherContext", () => {
             date: "2026-12-23",
             temp_max_c: 23.7,
             temp_min_c: 11.1,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-24",
+            temp_max_c: 23.9,
+            temp_min_c: 11.3,
+            precipitation_sum_mm: 0.1,
+          },
+          {
+            date: "2026-12-25",
+            temp_max_c: 24.2,
+            temp_min_c: 11.4,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-26",
+            temp_max_c: 24.5,
+            temp_min_c: 11.5,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-27",
+            temp_max_c: 24.1,
+            temp_min_c: 11.1,
+            precipitation_sum_mm: 0.3,
+          },
+          {
+            date: "2026-12-28",
+            temp_max_c: 23.8,
+            temp_min_c: 10.9,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-29",
+            temp_max_c: 23.6,
+            temp_min_c: 10.8,
+            precipitation_sum_mm: 0,
+          },
+          {
+            date: "2026-12-30",
+            temp_max_c: 23.4,
+            temp_min_c: 10.7,
             precipitation_sum_mm: 0,
           },
         ],
@@ -360,6 +417,6 @@ describe("POST /api/research/weather", () => {
     const payload = await response.json();
     expect(payload.status).toBe("available");
     expect(payload.geographic_resolution).toBe("area_model_grid");
-    expect(payload.data.daily_forecast).toHaveLength(7);
+    expect(payload.data.daily_forecast).toHaveLength(14);
   });
 });

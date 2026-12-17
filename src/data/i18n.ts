@@ -3,7 +3,6 @@ import type { Language } from "@/types/ui";
 export const UI_COPY = {
   en: {
     appName: "Kheti Lens",
-    pilotChip: "Tomato Pilot",
     heroTitle: "Show your crop. Get a safe next step.",
     heroSub: "Voice-guided field check · Supports your local JTA",
     steps: ["Area", "Scan", "Q&A", "Result"],
@@ -37,7 +36,6 @@ export const UI_COPY = {
   },
   ne: {
     appName: "कृषिदृष्टि",
-    pilotChip: "गोलभेडा पाइलट",
     heroTitle: "बाली देखाउनुहोस्। सुरक्षित कदम पाउनुहोस्।",
     heroSub: "आवाजसहित बाली जाँच · JTA को सहयोगी",
     steps: ["क्षेत्र", "जाँच", "प्रश्न", "निष्कर्ष"],
