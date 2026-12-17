@@ -441,7 +441,7 @@ export async function fetchOpenMeteoWeatherContext(
     "daily",
     "temperature_2m_max,temperature_2m_min,precipitation_sum"
   );
-  requestUrl.searchParams.set("forecast_days", "7");
+  requestUrl.searchParams.set("forecast_days", "14");
   requestUrl.searchParams.set("timezone", "auto");
 
   let response: Response;

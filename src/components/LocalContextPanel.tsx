@@ -10,7 +10,11 @@ import {
   MapPin,
   RefreshCw,
 } from "lucide-react";
-import type { ContextEnvelope, WeatherContextData } from "@/types/context";
+import type {
+  ContextEnvelope,
+  NearbyReportsContextData,
+  WeatherContextData,
+} from "@/types/context";
 import type { Language, UiConfirmedArea } from "@/types/ui";
 
 interface LocalContextPanelProps {
@@ -18,6 +22,8 @@ interface LocalContextPanelProps {
   area: UiConfirmedArea;
   weatherEnvelope: ContextEnvelope<WeatherContextData> | null;
   weatherLoading: boolean;
+  nearbyReportsEnvelope: ContextEnvelope<NearbyReportsContextData> | null;
+  nearbyReportsLoading: boolean;
   onRefreshWeather: () => void;
 }
 
@@ -26,6 +32,8 @@ export function LocalContextPanel({
   area,
   weatherEnvelope,
   weatherLoading,
+  nearbyReportsEnvelope,
+  nearbyReportsLoading,
   onRefreshWeather,
 }: LocalContextPanelProps) {
   const [expanded, setExpanded] = useState(false);
@@ -56,6 +64,40 @@ export function LocalContextPanel({
     weather?.current.relative_humidity_pct !== undefined
       ? `${Math.round(weather.current.relative_humidity_pct)}%`
       : null;
+
+  const nearbyReportsStatusLabel = nearbyReportsLoading
+    ? language === "ne"
+      ? "लोड हुँदैछ"
+      : "Loading"
+    : nearbyReportsEnvelope?.status === "available"
+      ? nearbyReportsEnvelope.is_demo_data
+        ? language === "ne"
+          ? "डेमो"
+          : "Demo"
+        : language === "ne"
+          ? "उपलब्ध"
+          : "Available"
+      : nearbyReportsEnvelope?.status === "no_verified_report"
+        ? language === "ne"
+          ? "रिपोर्ट छैन"
+          : "No reports"
+        : nearbyReportsEnvelope?.status === "stale"
+          ? language === "ne"
+            ? "पुरानो"
+            : "Stale"
+          : language === "ne"
+            ? "उपलब्ध छैन"
+            : "Unavailable";
+
+  const nearbyReportsMessage = nearbyReportsLoading
+    ? language === "ne"
+      ? "नजिकका रिपोर्ट खोज्दैछ..."
+      : "Checking nearby reports..."
+    : nearbyReportsEnvelope?.data?.summary_note ??
+      nearbyReportsEnvelope?.error_message ??
+      (language === "ne"
+        ? "रिपोर्टको जानकारी उपलब्ध छैन।"
+        : "Nearby report information is unavailable.");
 
   return (
     <div className="overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
@@ -126,7 +168,7 @@ export function LocalContextPanel({
       {/* Expandable Details Drawer */}
       {expanded && (
         <div className="space-y-3 border-t border-stone-100 bg-stone-50/70 p-3.5 text-xs">
-          {/* Open-Meteo 7-Day Forecast (Wired to /api/research/weather) */}
+          {/* Open-Meteo 14-Day Forecast (Wired to /api/research/weather) */}
           {area.mode === "VISUAL_ONLY" ? (
             <div className="rounded-xl bg-white p-3 text-[11px] text-stone-600 ring-1 ring-stone-200/70">
               {language === "ne"
@@ -138,8 +180,8 @@ export function LocalContextPanel({
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-stone-500">
                 <span className="font-bold text-stone-700">
                   {language === "ne"
-                    ? "Open-Meteo ७-दिने अनुमान"
-                    : "Open-Meteo 7-Day Area Estimate"}
+                    ? "Open-Meteo १४-दिने अनुमान"
+                    : "Open-Meteo 14-Day Area Estimate"}
                 </span>
                 <span className="font-mono text-[10px]">
                   {area.elevationMeters ? `~${area.elevationMeters}m ASL · ` : ""}
@@ -157,7 +199,7 @@ export function LocalContextPanel({
                 )}
 
               <div className="grid grid-cols-7 gap-1 rounded-xl bg-white p-2 text-center ring-1 ring-stone-200/70">
-                {weather.daily_forecast.slice(0, 7).map((d) => (
+                {weather.daily_forecast.slice(0, 14).map((d) => (
                   <div key={d.date}>
                     <div className="text-[9px] text-stone-400">
                       {d.date.slice(8)}
@@ -203,22 +245,42 @@ export function LocalContextPanel({
             </div>
           )}
 
-          {/* Other Research Sources (Explicitly labeled until backend endpoints are merged) */}
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200/70">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-stone-800">
                   {language === "ne" ? "नजिकका रिपोर्ट" : "Nearby Reports"}
                 </span>
-                <span className="font-mono text-[9px] text-stone-400">
-                  unavailable
+                <span
+                  className={`font-mono text-[9px] ${
+                    nearbyReportsEnvelope?.is_demo_data
+                      ? "text-amber-700"
+                      : "text-stone-400"
+                  }`}
+                >
+                  {nearbyReportsStatusLabel}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-stone-500">
-                {language === "ne"
-                  ? "नजिकका रिपोर्ट सेवा अझै जोडिएको छैन।"
-                  : "Nearby reports endpoint not connected yet."}
+                {nearbyReportsMessage}
               </p>
+              {nearbyReportsEnvelope?.data?.scope_label && (
+                <p className="mt-1 text-[10px] text-stone-500">
+                  {nearbyReportsEnvelope.data.scope_label}
+                </p>
+              )}
+              {nearbyReportsEnvelope && (
+                <p className="mt-1 text-[10px] text-stone-400">
+                  {nearbyReportsEnvelope.source} ·{" "}
+                  {nearbyReportsEnvelope.geographic_resolution}
+                  {nearbyReportsEnvelope.retrieved_at
+                    ? ` · ${new Date(nearbyReportsEnvelope.retrieved_at).toLocaleTimeString([], {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}`
+                    : ""}
+                </p>
+              )}
             </div>
 
             <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200/70">

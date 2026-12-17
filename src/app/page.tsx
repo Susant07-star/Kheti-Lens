@@ -18,8 +18,11 @@ import {
   markOfflineCaseSubmitted,
   saveOfflineCase,
 } from "@/lib/offline-store";
-import type { ContextEnvelope, WeatherContextData } from "@/types/context";
-import type { LiveConnectionState } from "@/types/live";
+import type {
+  ContextEnvelope,
+  NearbyReportsContextData,
+  WeatherContextData,
+} from "@/types/context";
 import {
   toBackendConfirmedArea,
   type CapturedEvidenceFrame,
@@ -54,6 +57,9 @@ export default function KhetiLensApp() {
   const [weatherEnvelope, setWeatherEnvelope] =
     useState<ContextEnvelope<WeatherContextData> | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
+  const [nearbyReportsEnvelope, setNearbyReportsEnvelope] =
+    useState<ContextEnvelope<NearbyReportsContextData> | null>(null);
+  const [nearbyReportsLoading, setNearbyReportsLoading] = useState(false);
 
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
@@ -164,6 +170,62 @@ export default function KhetiLensApp() {
     [appendLedger]
   );
 
+  const fetchNearbyReportsForArea = useCallback(
+    async (areaToQuery: UiConfirmedArea) => {
+      setNearbyReportsLoading(true);
+      setNearbyReportsEnvelope(null);
+      try {
+        const res = await fetch("/api/research/nearby-reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            area: toBackendConfirmedArea(areaToQuery),
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Nearby reports API HTTP ${res.status}`);
+        }
+
+        const envelope =
+          (await res.json()) as ContextEnvelope<NearbyReportsContextData>;
+        setNearbyReportsEnvelope(envelope);
+        appendLedger({
+          type: "LOCAL_CONTEXT",
+          label: `Nearby reports (${envelope.status} · ${envelope.geographic_resolution})`,
+          content:
+            envelope.data?.summary_note ??
+            envelope.error_message ??
+            "No nearby report summary was returned.",
+          source: envelope.source,
+        });
+      } catch (err) {
+        const errorMessage =
+          err instanceof Error
+            ? err.message
+            : "Could not fetch nearby crop reports.";
+        const envelope: ContextEnvelope<NearbyReportsContextData> = {
+          source: "Kheti Lens Consented Nearby Crop Reports (Supabase PostGIS aggregate)",
+          retrieved_at: new Date().toISOString(),
+          valid_time: null,
+          geographic_resolution: "none",
+          status: "unavailable",
+          data: null,
+          error_message: errorMessage,
+        };
+        setNearbyReportsEnvelope(envelope);
+        appendLedger({
+          type: "LOCAL_CONTEXT",
+          label: `Nearby reports (unavailable · ${envelope.geographic_resolution})`,
+          content: errorMessage,
+          source: envelope.source,
+        });
+      } finally {
+        setNearbyReportsLoading(false);
+      }
+    },
+    [appendLedger]
+  );
+
   const handleConfirmArea = (area: UiConfirmedArea) => {
     setConfirmedArea(area);
     appendLedger({
@@ -172,6 +234,7 @@ export default function KhetiLensApp() {
       content: area.displayLabelEn,
     });
     void fetchWeatherForArea(area);
+    void fetchNearbyReportsForArea(area);
   };
 
   const handleFrameCaptured = useCallback(
@@ -491,6 +554,8 @@ export default function KhetiLensApp() {
             area={confirmedArea}
             weatherEnvelope={weatherEnvelope}
             weatherLoading={weatherLoading}
+            nearbyReportsEnvelope={nearbyReportsEnvelope}
+            nearbyReportsLoading={nearbyReportsLoading}
             onRefreshWeather={() => void fetchWeatherForArea(confirmedArea)}
           />
         )}
