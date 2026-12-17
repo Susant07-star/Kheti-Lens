@@ -1,6 +1,6 @@
 /* global caches, fetch, self */
 
-const CACHE_NAME = "krishidrishti-offline-v1";
+const CACHE_NAME = "kheti-lens-offline-v1";
 const OFFLINE_URL = "/offline.html";
 
 self.addEventListener("install", (event) => {
@@ -19,7 +19,7 @@ self.addEventListener("activate", (event) => {
           keys
             .filter(
               (key) =>
-                key.startsWith("krishidrishti-offline-") && key !== CACHE_NAME
+                key.startsWith("kheti-lens-offline-") && key !== CACHE_NAME
             )
             .map((key) => caches.delete(key))
         )

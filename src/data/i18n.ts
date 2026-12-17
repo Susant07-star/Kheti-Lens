@@ -2,7 +2,7 @@ import type { Language } from "@/types/ui";
 
 export const UI_COPY = {
   en: {
-    appName: "KrishiDrishti",
+    appName: "Kheti Lens",
     pilotChip: "Tomato Pilot",
     heroTitle: "Show your crop. Get a safe next step.",
     heroSub: "Voice-guided field check · Supports your local JTA",

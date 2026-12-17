@@ -2,8 +2,8 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "KrishiDrishti AI",
-    short_name: "KrishiDrishti",
+    name: "Kheti Lens",
+    short_name: "Kheti Lens",
     description: "Nepali-English crop support for farmers.",
     start_url: "/",
     scope: "/",

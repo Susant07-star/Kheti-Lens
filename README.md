@@ -1,4 +1,4 @@
-# KrishiDrishti AI
+# Kheti Lens
 
 Location-aware, voice-first Nepali-English crop triage and referral assistant built for **U-TEC Hackathon Gamma**.
 

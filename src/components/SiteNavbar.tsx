@@ -42,12 +42,12 @@ export default function SiteNavbar({
   return (
     <header className="site-header">
       <nav className="nav-shell" aria-label="Primary navigation">
-        <Link className="brand" href="#top" aria-label="KrishiDrishti AI home">
+        <Link className="brand" href="#top" aria-label="Kheti Lens home">
           <span className="brand-leaf" aria-hidden="true">
             <i />
             <i />
           </span>
-          <span className="brand-name">KrishiDrishti <b>AI</b></span>
+          <span className="brand-name">Kheti <b>Lens</b></span>
         </Link>
 
         <div className="desktop-navigation">

@@ -1,4 +1,4 @@
-# KrishiDrishti AI
+# Kheti Lens
 
 **Live crop guidance grounded in local conditions**  
 U-TEC Hackathon Gamma | Agriculture & Rural Innovation
@@ -7,7 +7,7 @@ U-TEC Hackathon Gamma | Agriculture & Rural Innovation
 
 When crop symptoms appear, farmers need to turn an uncertain observation into a safe, timely next step. A single view or a text-heavy interface may not capture the plant evidence or farmer context needed for useful first triage. The time it takes to reach local expertise and what information advisers need are questions this pilot will validate with farmers and agricultural workers—not assumed national facts.
 
-KrishiDrishti AI is a mobile-first Nepali-English crop inspection companion. FAO estimates that plant pests and diseases cause up to 40% of food-crop losses globally and highlights monitoring, early warning, prevention, and IPM; this is not a Nepal-specific loss estimate ([FAO](https://www.fao.org/plant-health-2020/about/en/)). A 2024 survey of 287 farmers in Ward 9 of Rajapur reported that 54.7% were unable to read and write, 5.2% had received formal IPM training, and only 20.2% correctly stated that pesticide instructions should be read before use ([Karki et al., 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12188041/)). The study examined pesticide safety in one ward; these findings are not national estimates, do not establish crop-diagnosis needs, and do not prove that the project improves safety or prevents losses. They support testing voice-first access and source-reviewed pesticide guidance with local farmers and agricultural advisers. KrishiDrishti is a first-response and referral aid, not a definitive diagnosis or replacement for a JTA or agronomist.
+Kheti Lens is a mobile-first Nepali-English crop inspection companion. FAO estimates that plant pests and diseases cause up to 40% of food-crop losses globally and highlights monitoring, early warning, prevention, and IPM; this is not a Nepal-specific loss estimate ([FAO](https://www.fao.org/plant-health-2020/about/en/)). A 2024 survey of 287 farmers in Ward 9 of Rajapur reported that 54.7% were unable to read and write, 5.2% had received formal IPM training, and only 20.2% correctly stated that pesticide instructions should be read before use ([Karki et al., 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12188041/)). The study examined pesticide safety in one ward; these findings are not national estimates, do not establish crop-diagnosis needs, and do not prove that the project improves safety or prevents losses. They support testing voice-first access and source-reviewed pesticide guidance with local farmers and agricultural advisers. Kheti Lens is a first-response and referral aid, not a definitive diagnosis or replacement for a JTA or agronomist.
 
 ## How it works
 
@@ -23,7 +23,7 @@ KrishiDrishti AI is a mobile-first Nepali-English crop inspection companion. FAO
 
 ## What makes it different
 
-KrishiDrishti is not simply a live camera conversation or a one-photo label. Its distinguishing workflow is a guided field inspection: the farmer shows the crop, answers relevant questions, and is asked to hold a useful view while the app automatically captures a clear-enough frame. Final triage combines this evidence with farmer-reported context and source-labeled information about the confirmed area. It communicates uncertainty, offers reviewed next steps, and creates a concise handoff to human expertise. Whether this improves adviser access or saves time is something the pilot will measure, not assume.
+Kheti Lens is not simply a live camera conversation or a one-photo label. Its distinguishing workflow is a guided field inspection: the farmer shows the crop, answers relevant questions, and is asked to hold a useful view while the app automatically captures a clear-enough frame. Final triage combines this evidence with farmer-reported context and source-labeled information about the confirmed area. It communicates uncertainty, offers reviewed next steps, and creates a concise handoff to human expertise. Whether this improves adviser access or saves time is something the pilot will measure, not assume.
 
 ## Proposed technology
 

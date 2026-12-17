@@ -1,4 +1,4 @@
-# KrishiDrishti AI - Round 2 Project Proposal
+# Kheti Lens - Round 2 Project Proposal
 
 > Internal product and implementation brief. Use [ROUND_2_SUBMISSION.md](./ROUND_2_SUBMISSION.md) for judge-facing copy; this file also contains team and coding constraints.
 
@@ -10,11 +10,11 @@
 
 ### One-line concept
 
-KrishiDrishti AI is a location-aware, voice-first Nepali-English crop triage assistant. Farmers confirm where they are growing the crop, see that confirmed area on a simple map, and talk with an AI while showing their plants. The guide directs a field inspection, and the app automatically captures a few usable evidence frames during those prompted views. A final assessment combines those frames with farmer answers and source-labeled local context, including verified nearby agriculture contacts when available. If the connection is weak, farmers can save selected photos and a short voice/text note for review after reconnecting.
+Kheti Lens is a location-aware, voice-first Nepali-English crop triage assistant. Farmers confirm where they are growing the crop, see that confirmed area on a simple map, and talk with an AI while showing their plants. The guide directs a field inspection, and the app automatically captures a few usable evidence frames during those prompted views. A final assessment combines those frames with farmer answers and source-labeled local context, including verified nearby agriculture contacts when available. If the connection is weak, farmers can save selected photos and a short voice/text note for review after reconnecting.
 
 ### Short pitch
 
-When crop symptoms appear, the farmer must decide whether to monitor, take a safe first step, or seek an agriculture expert. KrishiDrishti AI guides a Nepali-English voice-and-camera inspection, asks about the crop's history and observed symptoms, and combines the answers and visual evidence with available context for the confirmed growing area. A small map shows that area, and a source-backed lookup can surface nearby JTA/Krishi Gyan Kendra contacts. It returns a cautious triage and next step, not an asserted diagnosis. The hackathon pilot focuses on one adviser-selected crop. During a consented live consultation, sampled camera frames and microphone audio are transmitted for AI processing. The app can optionally save a local session video only with separate consent; it does not upload a full video. KrishiDrishti supports, but does not replace, a JTA or agronomist.
+When crop symptoms appear, the farmer must decide whether to monitor, take a safe first step, or seek an agriculture expert. Kheti Lens guides a Nepali-English voice-and-camera inspection, asks about the crop's history and observed symptoms, and combines the answers and visual evidence with available context for the confirmed growing area. A small map shows that area, and a source-backed lookup can surface nearby JTA/Krishi Gyan Kendra contacts. It returns a cautious triage and next step, not an asserted diagnosis. The hackathon pilot focuses on one adviser-selected crop. During a consented live consultation, sampled camera frames and microphone audio are transmitted for AI processing. The app can optionally save a local session video only with separate consent; it does not upload a full video. Kheti Lens supports, but does not replace, a JTA or agronomist.
 
 ### Problem and target user
 
@@ -28,7 +28,7 @@ Evidence motivates the pilot but does not prove a nationwide causal claim: the R
 
 ### Product differentiator
 
-KrishiDrishti is not a general plant-chat interface. Its X factor is an **active, guided field inspection and case handoff**: **confirm the place → see the area on a map → show the crop → receive a targeted camera instruction → answer relevant symptom questions → capture a clear view automatically when the farmer holds the plant steady → combine the evidence with confirmed-area context → get cautious triage and a source-backed local referral**. The Live model supports the conversation; the app's inspection flow, evidence ledger, provenance-labeled local research, reviewed action playbooks, and expert referral make the service crop- and place-aware.
+Kheti Lens is not a general plant-chat interface. Its X factor is an **active, guided field inspection and case handoff**: **confirm the place → see the area on a map → show the crop → receive a targeted camera instruction → answer relevant symptom questions → capture a clear view automatically when the farmer holds the plant steady → combine the evidence with confirmed-area context → get cautious triage and a source-backed local referral**. The Live model supports the conversation; the app's inspection flow, evidence ledger, provenance-labeled local research, reviewed action playbooks, and expert referral make the service crop- and place-aware.
 
 ### Problem-to-design rationale to validate
 
@@ -394,7 +394,7 @@ Do not claim diagnostic accuracy, pesticide savings, yield improvement, or disea
 
 ## 9. Round 2 positioning
 
-**Innovation:** KrishiDrishti turns a live field walk into a structured crop case. It coaches a farmer through targeted inspection, automatically captures quality-gated evidence when the farmer holds the requested view, records spoken context, and combines those with confirmed-area research. It then returns uncertainty-aware triage, reviewed next steps, and a portable JTA handoff—not just an image label or open-ended live chat.
+**Innovation:** Kheti Lens turns a live field walk into a structured crop case. It coaches a farmer through targeted inspection, automatically captures quality-gated evidence when the farmer holds the requested view, records spoken context, and combines those with confirmed-area research. It then returns uncertainty-aware triage, reviewed next steps, and a portable JTA handoff—not just an image label or open-ended live chat.
 
 **Feasibility:** A focused 36-hour pilot can support one crop, one locality workflow with a compact confirmed-location map, a bounded research pipeline with source-checked local agriculture contacts, a live guided inspection, a simple local image-quality gate, up to six temporary evidence frames, one validated final assessment, an English-only jsPDF summary, and verified or clearly generic referral. The sharpness check is a capture aid—not a disease detector. Broad map analytics, cloud history, and session-video recording remain secondary or out of scope until the core is reliable.
 

@@ -1,4 +1,4 @@
--- KrishiDrishti AI — Phase 3.2 PostGIS Nearby Outbreak Aggregates
+-- Kheti Lens — Phase 3.2 PostGIS Nearby Outbreak Aggregates
 -- Paste and run this script in the Supabase Dashboard SQL Editor:
 -- https://supabase.com/dashboard/project/_/sql/new
 
