@@ -9,7 +9,7 @@ describe("GET /api/health", () => {
     expect(response.status).toBe(200);
     expect(payload).toEqual({
       status: "ok",
-      service: "krishidrishti-ai",
+      service: "kheti-lens",
     });
   });
 });

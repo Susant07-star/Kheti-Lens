@@ -2,7 +2,7 @@
 
 import type { OfflinePendingCase } from "@/types/ui";
 
-const DB_NAME = "krishidrishti_offline_db";
+const DB_NAME = "kheti_lens_offline_db";
 const DB_VERSION = 1;
 const STORE_NAME = "pending_cases";
 

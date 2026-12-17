@@ -15,7 +15,7 @@ const NEARBY_WINDOW_DAYS = 14;
 const NEARBY_RADIUS_METERS = 5_000;
 
 export const POSTGIS_NEARBY_REPORTS_SOURCE =
-  "KrishiDrishti Consented Nearby Crop Reports (Supabase PostGIS aggregate)";
+  "Kheti Lens Consented Nearby Crop Reports (Supabase PostGIS aggregate)";
 
 export {
   parseWeatherRequestPayload as parseNearbyReportsRequestPayload,

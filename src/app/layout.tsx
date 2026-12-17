@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "KrishiDrishti AI — Live Crop Guidance Grounded in Local Conditions",
+  title: "Kheti Lens — Live Crop Guidance Grounded in Local Conditions",
   description:
     "Location-aware, voice-first Nepali-English guided crop inspection, cautious triage, and JTA handoff companion built for U-TEC Hackathon Gamma.",
 };

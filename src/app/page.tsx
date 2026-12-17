@@ -37,7 +37,7 @@ const DEFAULT_CONSENT: ConsentState = {
   cloudStorageUploadConsented: false,
 };
 
-export default function KrishiDrishtiApp() {
+export default function KhetiLensApp() {
   const [language, setLanguage] = useState<Language>("ne");
   const [stage, setStage] = useState<WorkflowStage>("AREA");
   const [isOnline, setIsOnline] = useState(true);
