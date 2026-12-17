@@ -4,14 +4,22 @@ export const ALLOWED_GEMINI_LIVE_MODELS = [
 ] as const;
 
 export const ALLOWED_GEMINI_RESEARCH_TRIAGE_MODELS = [
+  "gemini-4-hydrogen",
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
 ] as const;
 
+export const ALLOWED_GEMINI_SEARCH_GROUNDING_MODELS = [
+  "gemini-2.5-flash",
+  ...ALLOWED_GEMINI_RESEARCH_TRIAGE_MODELS,
+] as const;
+
 export type GeminiLiveModelId = (typeof ALLOWED_GEMINI_LIVE_MODELS)[number];
 export type GeminiResearchTriageModelId =
   (typeof ALLOWED_GEMINI_RESEARCH_TRIAGE_MODELS)[number];
+export type GeminiSearchGroundingModelId =
+  (typeof ALLOWED_GEMINI_SEARCH_GROUNDING_MODELS)[number];
 
 export interface GeminiServerConfig {
   apiKeys: readonly string[];
@@ -127,7 +135,7 @@ export function getGeminiServerConfig(
   );
   const triagePrimaryModel = parseResearchTriageModel(
     env.GEMINI_TRIAGE_PRIMARY_MODEL,
-    "gemini-3.8-flash",
+    "gemini-4-hydrogen",
     "GEMINI_TRIAGE_PRIMARY_MODEL"
   );
 
@@ -137,6 +145,30 @@ export function getGeminiServerConfig(
     liveFallbackModel,
     triagePrimaryModel,
   };
+}
+
+export function getOrderedTriageModelChain(
+  primaryModel: GeminiResearchTriageModelId
+): GeminiResearchTriageModelId[] {
+  return Array.from(
+    new Set<GeminiResearchTriageModelId>([
+      primaryModel,
+      ...ALLOWED_GEMINI_RESEARCH_TRIAGE_MODELS,
+    ])
+  );
+}
+
+export function getOrderedSearchGroundingModelChain(
+  primaryTriageModel: GeminiResearchTriageModelId
+): GeminiSearchGroundingModelId[] {
+  // Gemini 2.5 carries the 1.5K/day Free-Tier Search Grounding quota on eligible keys;
+  // falls back through the approved 4.x / 3.x triage models when Paid-Tier Search is active.
+  return Array.from(
+    new Set<GeminiSearchGroundingModelId>([
+      "gemini-2.5-flash",
+      ...getOrderedTriageModelChain(primaryTriageModel),
+    ])
+  );
 }
 
 export function getOpenMeteoBaseUrl(env: EnvSource = process.env): string {
