@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AreaConsentStep } from "@/components/AreaConsentStep";
 import { GuidedScanStep } from "@/components/GuidedScanStep";
 import { LocalContextPanel } from "@/components/LocalContextPanel";
@@ -16,7 +16,9 @@ import {
   markOfflineCaseSubmitted,
   saveOfflineCase,
 } from "@/lib/offline-store";
+import { toContactSearchArea } from "@/lib/agriculture-contact-utils";
 import type {
+  AgricultureContactsContextData,
   ContextEnvelope,
   NearbyReportsContextData,
   WeatherContextData,
@@ -57,6 +59,11 @@ export default function KhetiLensApp() {
   const [nearbyReportsEnvelope, setNearbyReportsEnvelope] =
     useState<ContextEnvelope<NearbyReportsContextData> | null>(null);
   const [nearbyReportsLoading, setNearbyReportsLoading] = useState(false);
+  const [agricultureContactsEnvelope, setAgricultureContactsEnvelope] =
+    useState<ContextEnvelope<AgricultureContactsContextData> | null>(null);
+  const [agricultureContactsLoading, setAgricultureContactsLoading] =
+    useState(false);
+  const agricultureContactsRequestId = useRef(0);
 
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
@@ -215,6 +222,82 @@ export default function KhetiLensApp() {
     [appendLedger]
   );
 
+  const fetchAgricultureContactsForArea = useCallback(
+    async (areaToQuery: UiConfirmedArea) => {
+      const requestId = ++agricultureContactsRequestId.current;
+      setAgricultureContactsLoading(true);
+      setAgricultureContactsEnvelope(null);
+      try {
+        const res = await fetch("/api/research/contacts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            area: toContactSearchArea(areaToQuery),
+          }),
+        });
+        if (!res.ok) {
+          throw new Error(`Agriculture contacts API HTTP ${res.status}`);
+        }
+
+        const envelope =
+          (await res.json()) as ContextEnvelope<AgricultureContactsContextData>;
+        if (requestId !== agricultureContactsRequestId.current) return;
+
+        setAgricultureContactsEnvelope(envelope);
+        const contactSummary = envelope.data?.contacts.length
+          ? envelope.data.contacts
+              .map(
+                (contact) =>
+                  `${contact.organization_name} (${[
+                    contact.service_area,
+                    contact.verification_status,
+                    contact.source_title,
+                  ]
+                    .filter((value): value is string => value !== null)
+                    .join("; ")})`
+              )
+              .join("; ")
+          : (envelope.data?.generic_referral_note ??
+            envelope.error_message ??
+            "No verified local agriculture contact was returned.");
+        appendLedger({
+          type: "LOCAL_CONTEXT",
+          label: `Agriculture contacts (${envelope.status} · ${envelope.geographic_resolution})`,
+          content: contactSummary,
+          source: envelope.source,
+        });
+      } catch (err) {
+        if (requestId !== agricultureContactsRequestId.current) return;
+
+        const errorMessage =
+          err instanceof Error
+            ? err.message
+            : "Could not fetch local agriculture contacts.";
+        const envelope: ContextEnvelope<AgricultureContactsContextData> = {
+          source: "Kheti Lens official agriculture contact search",
+          retrieved_at: new Date().toISOString(),
+          valid_time: null,
+          geographic_resolution: "none",
+          status: "unavailable",
+          data: null,
+          error_message: errorMessage,
+        };
+        setAgricultureContactsEnvelope(envelope);
+        appendLedger({
+          type: "LOCAL_CONTEXT",
+          label: `Agriculture contacts (unavailable · ${envelope.geographic_resolution})`,
+          content: errorMessage,
+          source: envelope.source,
+        });
+      } finally {
+        if (requestId === agricultureContactsRequestId.current) {
+          setAgricultureContactsLoading(false);
+        }
+      }
+    },
+    [appendLedger]
+  );
+
   const handleConfirmArea = (area: UiConfirmedArea) => {
     setConfirmedArea(area);
     appendLedger({
@@ -224,6 +307,7 @@ export default function KhetiLensApp() {
     });
     void fetchWeatherForArea(area);
     void fetchNearbyReportsForArea(area);
+    void fetchAgricultureContactsForArea(area);
   };
 
   const handleFrameCaptured = useCallback(
@@ -361,6 +445,11 @@ export default function KhetiLensApp() {
             weatherLoading={weatherLoading}
             nearbyReportsEnvelope={nearbyReportsEnvelope}
             nearbyReportsLoading={nearbyReportsLoading}
+            agricultureContactsEnvelope={agricultureContactsEnvelope}
+            agricultureContactsLoading={agricultureContactsLoading}
+            onRefreshAgricultureContacts={() =>
+              void fetchAgricultureContactsForArea(confirmedArea)
+            }
             onRefreshWeather={() => void fetchWeatherForArea(confirmedArea)}
           />
         )}

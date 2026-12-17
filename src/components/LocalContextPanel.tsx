@@ -10,7 +10,9 @@ import {
   MapPin,
   RefreshCw,
 } from "lucide-react";
+import { rankAgricultureContacts } from "@/lib/agriculture-contact-utils";
 import type {
+  AgricultureContactsContextData,
   ContextEnvelope,
   NearbyReportsContextData,
   WeatherContextData,
@@ -24,6 +26,9 @@ interface LocalContextPanelProps {
   weatherLoading: boolean;
   nearbyReportsEnvelope: ContextEnvelope<NearbyReportsContextData> | null;
   nearbyReportsLoading: boolean;
+  agricultureContactsEnvelope: ContextEnvelope<AgricultureContactsContextData> | null;
+  agricultureContactsLoading: boolean;
+  onRefreshAgricultureContacts: () => void;
   onRefreshWeather: () => void;
 }
 
@@ -34,6 +39,9 @@ export function LocalContextPanel({
   weatherLoading,
   nearbyReportsEnvelope,
   nearbyReportsLoading,
+  agricultureContactsEnvelope,
+  agricultureContactsLoading,
+  onRefreshAgricultureContacts,
   onRefreshWeather,
 }: LocalContextPanelProps) {
   const [expanded, setExpanded] = useState(false);
@@ -98,6 +106,65 @@ export function LocalContextPanel({
       (language === "ne"
         ? "रिपोर्टको जानकारी उपलब्ध छैन।"
         : "Nearby report information is unavailable.");
+
+  const rankedAgricultureContacts = rankAgricultureContacts(
+    area,
+    agricultureContactsEnvelope?.data?.contacts ?? []
+  );
+  const agricultureContactsStatusLabel = agricultureContactsLoading
+    ? language === "ne"
+      ? "खोज्दैछ"
+      : "Searching"
+    : agricultureContactsEnvelope?.status === "available"
+      ? language === "ne"
+        ? "प्रमाणित सम्पर्क"
+        : "Verified contact"
+      : agricultureContactsEnvelope?.status === "no_verified_contact"
+        ? language === "ne"
+          ? "नम्बर प्रमाणित छैन"
+          : "No verified number"
+        : agricultureContactsEnvelope?.status === "stale"
+          ? language === "ne"
+            ? "पुरानो जानकारी"
+            : "Stale"
+          : language === "ne"
+            ? "उपलब्ध छैन"
+            : "Unavailable";
+
+  const agricultureContactsRateLimited =
+    agricultureContactsEnvelope?.error_message?.includes("HTTP 429") ?? false;
+  const agricultureContactsAuthFailed =
+    agricultureContactsEnvelope?.error_message?.includes("HTTP 401") ?? false;
+  const agricultureContactsNoVerifiedNumber =
+    agricultureContactsEnvelope?.status === "no_verified_contact";
+  const agricultureContactsMessage = agricultureContactsLoading
+    ? language === "ne"
+      ? "आधिकारिक स्थानीय कृषि सम्पर्क खोज्दैछ..."
+      : "Searching official local agriculture contacts..."
+    : rankedAgricultureContacts.length > 0
+      ? area.mode === "GPS_CONFIRMED"
+        ? language === "ne"
+          ? "पुष्टि गरिएको GPS बाट सीधा दूरीका आधारमा क्रमबद्ध। सडक दूरी होइन।"
+          : "Ordered by straight-line distance from confirmed GPS, not road distance."
+        : language === "ne"
+          ? "पहिले पालिका र त्यसपछि जिल्ला सेवा क्षेत्रका सम्पर्क देखाइएका छन्।"
+          : "Municipality-serving listings are shown before district listings."
+      : agricultureContactsRateLimited
+        ? language === "ne"
+          ? "सम्पर्क खोज सेवा अहिले सीमित छ। पछि फेरि प्रयास गर्नुहोस् वा पालिकाको कृषि शाखामा नजिकको प्राविधिकबारे सोध्नुहोस्।"
+          : "Contact search is rate-limited. Try again later; meanwhile, ask your municipal Agriculture Section for the nearest adviser."
+        : agricultureContactsAuthFailed
+          ? language === "ne"
+            ? "Tavily API key स्वीकार भएन। .env मा सक्रिय TAVILY_API_KEY राखेर Next.js पुनः सुरु गर्नुहोस्।"
+            : "Tavily rejected the API key. Set an active TAVILY_API_KEY in .env, then restart Next.js."
+          : agricultureContactsNoVerifiedNumber
+            ? language === "ne"
+              ? "प्रमाणित फोन नम्बर भेटिएन। नजिकको कृषि शाखा वा कृषि ज्ञान केन्द्रमा सोध्नुहोस्।"
+              : "No verified phone found. Ask your municipal Agriculture Section or district Agriculture Knowledge Center."
+            : (agricultureContactsEnvelope?.error_message ??
+              (language === "ne"
+                ? "स्थान पुष्टि भएपछि नजिकका कृषि सम्पर्क देखिनेछन्।"
+                : "Confirm an area to look up local agriculture contacts."));
 
   return (
     <div className="overflow-hidden rounded-2xl bg-white shadow-xs ring-1 ring-stone-200/80">
@@ -307,15 +374,137 @@ export function LocalContextPanel({
                   ? "नजिकका JTA / कृषि ज्ञान केन्द्र"
                   : "Nearby JTA / Krishi Gyan Kendra"}
               </span>
-              <span className="font-mono text-[9px] text-stone-400">
-                no_verified_contact
+              <span
+                className={`font-mono text-[9px] ${
+                  agricultureContactsEnvelope?.status === "available"
+                    ? "text-emerald-700"
+                    : "text-stone-400"
+                }`}
+              >
+                {agricultureContactsStatusLabel}
               </span>
             </div>
             <p className="mt-1 text-[11px] text-stone-500">
-              {language === "ne"
-                ? "प्रमाणित सम्पर्क सेवा जोडिएपछि यहाँ स्थानीय कृषि ज्ञान केन्द्र र JTA देखिनेछ। शंका भएमा आफ्नो पालिकाको कृषि शाखामा सम्पर्क गर्नुहोस्।"
-                : "Verified local Krishi Gyan Kendra / JTA directory will appear here once connected. Contact your Municipal Agriculture Office (Krishi Shakha) if unsure."}
+              {agricultureContactsMessage}
             </p>
+            {agricultureContactsEnvelope && (
+              <p className="mt-1 text-[9px] text-stone-400">
+                {agricultureContactsEnvelope.source.startsWith("Tavily Search")
+                  ? "Tavily Search"
+                  : agricultureContactsEnvelope.source} ·{" "}
+                {agricultureContactsEnvelope.geographic_resolution}
+                {agricultureContactsEnvelope.retrieved_at
+                  ? ` · ${new Date(agricultureContactsEnvelope.retrieved_at).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}`
+                  : ""}
+              </p>
+            )}
+            {rankedAgricultureContacts.length > 0 && (
+              <ul className="mt-2 space-y-2">
+                {rankedAgricultureContacts.map(
+                  ({ contact, distanceKm, isClosestListed }) => (
+                    <li
+                      key={`${contact.source_url}:${contact.organization_name}`}
+                      className="rounded-lg border border-stone-100 bg-stone-50 p-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-semibold text-stone-800">
+                            {contact.organization_name}
+                          </div>
+                          {(contact.role ||
+                            contact.person_or_office_name !==
+                              contact.organization_name) && (
+                            <div className="mt-0.5 text-[10px] text-stone-600">
+                              {contact.role ?? contact.person_or_office_name}
+                            </div>
+                          )}
+                          {contact.service_area && (
+                            <div className="mt-0.5 text-[10px] text-stone-500">
+                              {contact.service_area}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          {isClosestListed && (
+                            <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-800">
+                              {language === "ne"
+                                ? "नजिकको सूची"
+                                : "Closest listed"}
+                            </span>
+                          )}
+                          {distanceKm !== null && (
+                            <span className="text-[9px] text-stone-500">
+                              {language === "ne"
+                                ? `करिब ${distanceKm.toFixed(1)} किमि सीधा`
+                                : `~${distanceKm.toFixed(1)} km straight-line`}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="mt-1.5 text-[10px]">
+                        {contact.phone_e164 ? (
+                          <a
+                            href={`tel:${contact.phone_e164}`}
+                            className="font-semibold text-emerald-800 underline underline-offset-2"
+                          >
+                            {contact.phone_display}
+                          </a>
+                        ) : contact.phone_display ? (
+                          <span className="text-stone-600">
+                            {contact.phone_display} ·{" "}
+                            {language === "ne"
+                              ? "नम्बर प्रमाणित छैन"
+                              : "Number not verified"}
+                          </span>
+                        ) : (
+                          <span className="text-stone-500">
+                            {language === "ne"
+                              ? "सार्वजनिक फोन नम्बर छैन"
+                              : "No public phone listed"}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
+                        <a
+                          href={contact.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-medium text-emerald-800 underline underline-offset-2"
+                        >
+                          {language === "ne" ? "आधिकारिक स्रोत" : "Official source"}
+                        </a>
+                        {contact.office_location?.maps_url && (
+                          <a
+                            href={contact.office_location.maps_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-stone-600 underline underline-offset-2"
+                          >
+                            {language === "ne" ? "नक्सा" : "Map"}
+                          </a>
+                        )}
+                      </div>
+                    </li>
+                  )
+                )}
+              </ul>
+            )}
+            {agricultureContactsEnvelope?.status === "unavailable" &&
+              !agricultureContactsRateLimited && (
+                <button
+                  type="button"
+                  onClick={onRefreshAgricultureContacts}
+                  disabled={agricultureContactsLoading}
+                  className="mt-2 text-[10px] font-semibold text-emerald-800 underline underline-offset-2 disabled:opacity-50"
+                >
+                  {language === "ne" ? "फेरि प्रयास गर्नुहोस्" : "Try again"}
+                </button>
+              )}
           </section>
 
           {/* Refresh Control */}

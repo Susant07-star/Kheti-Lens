@@ -1,17 +1,7 @@
 import {
-  getGeminiServerConfig,
-  getOrderedSearchGroundingModelChain,
-  ServerEnvError,
-} from "@/lib/server/env";
-import {
   parseWeatherRequestPayload,
   WeatherRequestValidationError,
 } from "@/lib/server/open-meteo";
-import {
-  executeSearchGroundedGeminiPrompt,
-  extractJsonObjectFromText,
-  type GroundedWebChunk,
-} from "@/lib/server/seasonal-alerts";
 import type {
   AgricultureContactItem,
   AgricultureContactsContextData,
@@ -25,10 +15,26 @@ const DEFAULT_TIMEOUT_MS = 8_000;
 const SOURCE_VERIFY_TIMEOUT_MS = 4_000;
 const NOMINATIM_TIMEOUT_MS = 4_000;
 const MAX_CONTACTS_RETURNED = 4;
+const MAX_TAVILY_SEARCH_RESULTS = 8;
+const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 
 export const AGRICULTURE_CONTACTS_SOURCE =
-  "Gemini Google Search Grounding + Cited Official Source Verification (Nepal Krishi Gyan Kendra / Municipal Krishi Shakha)";
+  "Tavily Search + Official Nepal Government Source Verification (Krishi Gyan Kendra / Municipal Krishi Shakha)";
+
+class TavilySearchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TavilySearchError";
+  }
+}
+
+interface TavilySearchResult {
+  title: string;
+  url: string;
+  content: string;
+  rawContent: string;
+}
 
 export {
   parseWeatherRequestPayload as parseAgricultureContactsRequestPayload,
@@ -71,6 +77,15 @@ function isHttpsUrl(value: unknown): value is string {
   }
 }
 
+function isOfficialNepalGovernmentUrl(value: unknown): value is string {
+  if (!isHttpsUrl(value)) {
+    return false;
+  }
+
+  const hostname = new URL(value.trim()).hostname.toLowerCase();
+  return hostname === "gov.np" || hostname.endsWith(".gov.np");
+}
+
 export function transliterateDevanagariDigits(input: string): string {
   return input.replace(/[०-९]/g, (ch) => DEVANAGARI_DIGITS[ch] ?? ch);
 }
@@ -91,10 +106,13 @@ export function parseNepalPhoneCandidate(rawPhone: string): {
   }
 
   let nationalDigits = digitsOnly;
+  let hasInternationalPrefix = false;
   if (nationalDigits.startsWith("00977")) {
     nationalDigits = nationalDigits.slice(5);
+    hasInternationalPrefix = true;
   } else if (nationalDigits.startsWith("977") && nationalDigits.length >= 11) {
     nationalDigits = nationalDigits.slice(3);
+    hasInternationalPrefix = true;
   }
 
   // Strip trunk prefix '0' for Nepal E.164 (+977-1-XXXXXXX or +977-56-XXXXXX).
@@ -112,9 +130,24 @@ export function parseNepalPhoneCandidate(rawPhone: string): {
     withoutLeadingZero.length === 10
       ? withoutLeadingZero
       : withoutLeadingZero.slice(-7);
+  let display = ascii;
+  if (!/[\s\-()/]/.test(ascii)) {
+    if (withoutLeadingZero.length === 8) {
+      const areaCodeLength = withoutLeadingZero.startsWith("1") ? 1 : 2;
+      const areaCode = withoutLeadingZero.slice(0, areaCodeLength);
+      const subscriberNumber = withoutLeadingZero.slice(areaCodeLength);
+      display = hasInternationalPrefix
+        ? `+977 ${areaCode} ${subscriberNumber}`
+        : `0${areaCode}-${subscriberNumber}`;
+    } else if (withoutLeadingZero.length === 10) {
+      display = hasInternationalPrefix
+        ? `+977 ${withoutLeadingZero.slice(0, 2)} ${withoutLeadingZero.slice(2, 6)} ${withoutLeadingZero.slice(6)}`
+        : `${withoutLeadingZero.slice(0, 2)} ${withoutLeadingZero.slice(2, 6)} ${withoutLeadingZero.slice(6)}`;
+    }
+  }
 
   return {
-    display: rawPhone.trim(),
+    display,
     comparableSubscriberDigits,
     e164: `+977${withoutLeadingZero}`,
   };
@@ -151,36 +184,6 @@ export function doesSourceTextContainPhone(
   }
 
   return false;
-}
-
-async function verifyPhoneAgainstCitedSource(params: {
-  sourceUrl: string;
-  comparableSubscriberDigits: string;
-  fetchImpl: typeof fetch;
-}): Promise<boolean> {
-  try {
-    const response = await params.fetchImpl(params.sourceUrl, {
-      method: "GET",
-      headers: {
-        Accept: "text/html, text/plain, application/xhtml+xml;q=0.9, */*;q=0.5",
-        "User-Agent": "KhetiLens-ContactVerifier/0.1",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(SOURCE_VERIFY_TIMEOUT_MS),
-    });
-
-    if (!response.ok) {
-      return false;
-    }
-
-    const bodyText = await response.text();
-    return doesSourceTextContainPhone(
-      bodyText.slice(0, 250_000),
-      params.comparableSubscriberDigits
-    );
-  } catch {
-    return false;
-  }
 }
 
 function isWithinNepalBounds(lat: number, lon: number): boolean {
@@ -321,120 +324,245 @@ function resolveLocalityForContacts(
   };
 }
 
-function buildContactsPrompt(localityQuery: string): string {
-  return [
-    `Use Google Search to find official public agriculture extension offices serving "${localityQuery}" — specifically the District Agriculture Knowledge Center (Krishi Gyan Kendra / AKC), Municipal Agriculture Section (Krishi Shakha), or published JTA helpdesk listings.`,
-    "Prioritize official Nepal government websites (.gov.np, moald.gov.np, provincial agriculture ministries, akc*.gov.np, and municipal .gov.np portals).",
-    "Rules:",
-    "1. Never invent phone numbers, names, addresses, or URLs. Include a phone number ONLY if it is explicitly published on the cited official web page.",
-    "2. If no official listing can be found, return {\"contacts\": []}.",
-    "3. Return ONLY a JSON object with this exact shape:",
-    '{ "contacts": [ { "organization_name": "Krishi Gyan Kendra / Municipal Krishi Shakha name", "person_or_office_name": "Office desk or published officer/JTA title", "role": "optional published role", "service_area": "district or municipality served", "phone_display": "published phone string or null", "source_url": "https://... official page URL", "source_title": "official page title" } ] }',
-  ].join("\n");
+function buildTavilyContactsQuery(localityQuery: string): string {
+  return `Find the official contact page and published phone number for agriculture extension serving "${localityQuery}": District Agriculture Development Office (ADO), Agriculture Knowledge Center (Krishi Gyan Kendra / AKC), Municipal Agriculture Section (Krishi Shakha), or JTA. Prefer official contact pages on site:gov.np. Exclude livestock-only research, veterinary, and training centers.`;
 }
 
-function resolveFallbackSourceUrlFromChunks(
-  rawUrl: string,
-  rawTitle: string,
-  chunks: readonly GroundedWebChunk[]
-): string {
-  if (isHttpsUrl(rawUrl)) {
-    return rawUrl;
+function parseTavilySearchResults(payload: unknown): TavilySearchResult[] {
+  if (!isRecord(payload) || !Array.isArray(payload.results)) {
+    throw new TavilySearchError(
+      "Tavily Search returned a response without a results list."
+    );
   }
 
-  if (rawTitle && chunks.length > 0) {
-    const matched = chunks.find(
-      (chunk) => chunk.title.toLowerCase() === rawTitle.toLowerCase()
+  return payload.results.flatMap((item): TavilySearchResult[] => {
+    if (
+      !isRecord(item) ||
+      typeof item.title !== "string" ||
+      typeof item.url !== "string" ||
+      typeof item.content !== "string" ||
+      !item.title.trim() ||
+      !isOfficialNepalGovernmentUrl(item.url)
+    ) {
+      return [];
+    }
+
+    return [
+      {
+        title: item.title.trim(),
+        url: item.url.trim(),
+        content: item.content,
+        rawContent:
+          typeof item.raw_content === "string"
+            ? item.raw_content.slice(0, 100_000)
+            : "",
+      },
+    ];
+  });
+}
+
+async function searchTavilyContacts(params: {
+  apiKey: string;
+  query: string;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+}): Promise<TavilySearchResult[]> {
+  let response: Response;
+  try {
+    response = await params.fetchImpl(TAVILY_SEARCH_URL, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${params.apiKey}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        query: params.query,
+        search_depth: "basic",
+        max_results: MAX_TAVILY_SEARCH_RESULTS,
+        country: "nepal",
+        include_answer: false,
+        include_raw_content: "text",
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(params.timeoutMs),
+    });
+  } catch {
+    throw new TavilySearchError("Tavily Search request failed or timed out.");
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new TavilySearchError(
+        "Tavily rejected TAVILY_API_KEY (HTTP 401). Verify that the key is active, then restart Next.js after updating .env."
+      );
+    }
+
+    const retryAfter = response.headers.get("Retry-After");
+    throw new TavilySearchError(
+      `Tavily Search failed with HTTP ${response.status}${
+        retryAfter ? ` (Retry-After: ${retryAfter})` : ""
+      }.`
     );
-    if (matched) {
-      return matched.uri;
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new TavilySearchError("Tavily Search returned malformed JSON.");
+  }
+
+  return parseTavilySearchResults(payload);
+}
+
+function normalizeLocalityForMatching(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/\b(?:district|municipality|metropolitan city|rural municipality)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function mentionsAgricultureExtensionOffice(value: string): boolean {
+  return /\b(?:jta|akc|agriculture knowledge cent(?:er|re)|agriculture development office|agriculture extension office|municipal agriculture section|agriculture section|krishi gyan kendra|krishi shakha)\b|कृषि\s*(?:ज्ञान\s*केन्द्र|विकास\s*कार्यालय|शाखा)|जेटिए/i.test(
+    value
+  );
+}
+
+function isRelevantLocalAgricultureResult(
+  result: TavilySearchResult,
+  locality: {
+    district: string;
+    municipality: string;
+  }
+): boolean {
+  const searchableText = `${result.title} ${result.content} ${result.url}`;
+  if (!mentionsAgricultureExtensionOffice(result.title)) {
+    return false;
+  }
+
+  const normalizedResult = normalizeLocalityForMatching(searchableText);
+  const municipality = locality.municipality
+    ? normalizeLocalityForMatching(locality.municipality)
+    : "";
+  const district = locality.district
+    ? normalizeLocalityForMatching(locality.district)
+    : "";
+
+  return Boolean(
+    (municipality && normalizedResult.includes(municipality)) ||
+      (district && normalizedResult.includes(district))
+  );
+}
+
+function resolveExplicitServiceArea(
+  title: string,
+  locality: { district: string; municipality: string }
+): string | null {
+  const normalizedTitle = normalizeLocalityForMatching(title);
+  const municipality = locality.municipality
+    ? normalizeLocalityForMatching(locality.municipality)
+    : "";
+  const district = locality.district
+    ? normalizeLocalityForMatching(locality.district)
+    : "";
+
+  if (municipality && normalizedTitle.includes(municipality)) {
+    return locality.municipality;
+  }
+  if (district && normalizedTitle.includes(district)) {
+    return `${locality.district} District`;
+  }
+  return null;
+}
+
+function normalizeContactOrganizationName(title: string): string {
+  const titleParts = title
+    .split("|")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const organizationName =
+    titleParts.find((part) => mentionsAgricultureExtensionOffice(part)) ??
+    titleParts.find((part) => !/^(welcome|home|homepage)$/i.test(part)) ??
+    title;
+
+  return organizationName;
+}
+
+function extractPhoneCandidateFromOfficialText(
+  rawHtmlOrText: string
+): ReturnType<typeof parseNepalPhoneCandidate> {
+  for (const match of rawHtmlOrText.matchAll(/\bhref\s*=\s*["']\s*tel:([^"']+)["']/gi)) {
+    const rawPhone = match[1]
+      .replace(/&(?:#43|plus);?/gi, "+")
+      .replace(/&nbsp;/gi, " ");
+    const phone = parseNepalPhoneCandidate(rawPhone);
+    if (phone) {
+      return phone;
     }
   }
 
-  return "";
+  const visibleText = extractVisibleTextFromHtml(rawHtmlOrText);
+
+  for (const match of visibleText.matchAll(/(?:\+?\d[\d\s\-()/]{6,18}\d)/g)) {
+    const token = match[0];
+    const phone = parseNepalPhoneCandidate(token);
+    if (!phone) {
+      continue;
+    }
+
+    const index = match.index ?? 0;
+    const nearbyText = visibleText.slice(
+      Math.max(0, index - 160),
+      index + token.length + 160
+    );
+    if (
+      !/\b(?:phone|telephone|tel|mobile|contact|office)\b|सम्पर्क|फोन|मोबाइल|टेलिफोन/i.test(
+        nearbyText
+      )
+    ) {
+      continue;
+    }
+    if (doesSourceTextContainPhone(visibleText, phone.comparableSubscriberDigits)) {
+      return phone;
+    }
+  }
+
+  return null;
 }
 
-async function normalizeAndVerifyContacts(params: {
-  rawText: string;
-  groundingChunks: readonly GroundedWebChunk[];
+async function normalizeTavilyContacts(params: {
+  searchResults: readonly TavilySearchResult[];
   retrievedAt: string;
   district: string;
   municipality: string;
-  defaultServiceArea: string;
   fetchImpl: typeof fetch;
 }): Promise<AgricultureContactItem[]> {
-  const parsed = extractJsonObjectFromText(params.rawText);
-  if (!isRecord(parsed) || !Array.isArray(parsed.contacts)) {
-    throw new Error("Model output JSON is missing a contacts array.");
-  }
-
   const results: AgricultureContactItem[] = [];
+  const seenSourceUrls = new Set<string>();
 
-  for (const rawItem of parsed.contacts) {
-    if (!isRecord(rawItem)) {
+  for (const result of params.searchResults) {
+    if (results.length >= MAX_CONTACTS_RETURNED) {
+      break;
+    }
+    if (!isRelevantLocalAgricultureResult(result, params)) {
       continue;
     }
 
-    const organizationName =
-      typeof rawItem.organization_name === "string"
-        ? rawItem.organization_name.trim()
-        : "";
-    const personOrOfficeName =
-      typeof rawItem.person_or_office_name === "string" &&
-      rawItem.person_or_office_name.trim().length > 0
-        ? rawItem.person_or_office_name.trim()
-        : organizationName;
-    const rawSourceTitle =
-      typeof rawItem.source_title === "string" ? rawItem.source_title.trim() : "";
-    const rawSourceUrl =
-      typeof rawItem.source_url === "string" ? rawItem.source_url.trim() : "";
-
-    const sourceUrl = resolveFallbackSourceUrlFromChunks(
-      rawSourceUrl,
-      rawSourceTitle,
-      params.groundingChunks
-    );
-
-    if (!organizationName || !isHttpsUrl(sourceUrl)) {
+    if (seenSourceUrls.has(result.url)) {
       continue;
     }
+    seenSourceUrls.add(result.url);
 
-    const sourceTitle = rawSourceTitle || new URL(sourceUrl).hostname;
-    const role =
-      typeof rawItem.role === "string" && rawItem.role.trim().length > 0
-        ? rawItem.role.trim()
-        : undefined;
-    const serviceArea =
-      typeof rawItem.service_area === "string" &&
-      rawItem.service_area.trim().length > 0
-        ? rawItem.service_area.trim()
-        : params.defaultServiceArea;
-
-    const rawPhone =
-      typeof rawItem.phone_display === "string" &&
-      rawItem.phone_display.trim().length > 0
-        ? rawItem.phone_display.trim()
-        : null;
-
-    let phoneDisplay: string | null = rawPhone;
-    let phoneE164: string | null = null;
-    let verificationStatus: "verified" | "unverified" = "unverified";
-
-    if (rawPhone) {
-      const parsedPhone = parseNepalPhoneCandidate(rawPhone);
-      if (parsedPhone) {
-        const verifiedInPage = await verifyPhoneAgainstCitedSource({
-          sourceUrl,
-          comparableSubscriberDigits: parsedPhone.comparableSubscriberDigits,
-          fetchImpl: params.fetchImpl,
-        });
-
-        if (verifiedInPage) {
-          verificationStatus = "verified";
-          phoneDisplay = parsedPhone.display;
-          phoneE164 = parsedPhone.e164;
-        }
-      }
+    const organizationName = normalizeContactOrganizationName(result.title);
+    const sourceDetails = await fetchOfficialSourceDetails({
+      result,
+      sourceUrl: result.url,
+      fetchImpl: params.fetchImpl,
+    });
+    if (!sourceDetails) {
+      continue;
     }
 
     const officeLocation = await lookupSourcedNepalOfficeLocation({
@@ -446,25 +574,83 @@ async function normalizeAndVerifyContacts(params: {
 
     results.push({
       organization_name: organizationName,
-      person_or_office_name: personOrOfficeName,
-      role,
-      service_area: serviceArea,
-      phone_display: phoneDisplay,
-      // Only verified numbers populate phone_e164 so tel:/sms: actions cannot fire on unverified numbers.
-      phone_e164: phoneE164,
-      source_url: sourceUrl,
-      source_title: sourceTitle,
+      person_or_office_name: organizationName,
+      service_area: resolveExplicitServiceArea(result.title, params),
+      phone_display: sourceDetails.phoneDisplay,
+      // Only a number found on this official page may enable tel:/sms: actions.
+      phone_e164: sourceDetails.phoneCandidate?.e164 ?? null,
+      source_url: result.url,
+      source_title: result.title,
       retrieved_at: params.retrievedAt,
-      verification_status: verificationStatus,
+      verification_status: sourceDetails.phoneCandidate ? "verified" : "unverified",
       office_location: officeLocation,
     });
-
-    if (results.length >= MAX_CONTACTS_RETURNED) {
-      break;
-    }
   }
 
   return results;
+}
+
+async function fetchOfficialSourceDetails(params: {
+  result: TavilySearchResult;
+  sourceUrl: string;
+  fetchImpl: typeof fetch;
+}): Promise<{
+  phoneCandidate: ReturnType<typeof parseNepalPhoneCandidate>;
+  phoneDisplay: string | null;
+} | null> {
+  try {
+    if (!isOfficialNepalGovernmentUrl(params.sourceUrl)) {
+      return null;
+    }
+
+    const response = await params.fetchImpl(params.sourceUrl, {
+      method: "GET",
+      headers: {
+        Accept: "text/html, text/plain, application/xhtml+xml;q=0.9, */*;q=0.5",
+        "User-Agent": "KhetiLens-ContactVerifier/0.1",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(SOURCE_VERIFY_TIMEOUT_MS),
+    });
+
+    if (
+      !response.ok ||
+      (response.url && !isOfficialNepalGovernmentUrl(response.url))
+    ) {
+      return null;
+    }
+
+    const sourceText = (await response.text()).slice(0, 250_000);
+    if (
+      !mentionsAgricultureExtensionOffice(
+        `${extractVisibleTextFromHtml(sourceText)} ${params.result.rawContent}`
+      )
+    ) {
+      return null;
+    }
+
+    const rawContentCandidate = extractPhoneCandidateFromOfficialText(
+      params.result.rawContent
+    );
+    const pageCandidate = extractPhoneCandidateFromOfficialText(sourceText);
+    const verifiedCandidate =
+      pageCandidate ??
+      (rawContentCandidate &&
+      doesSourceTextContainPhone(
+        sourceText,
+        rawContentCandidate.comparableSubscriberDigits
+      )
+        ? rawContentCandidate
+        : null);
+
+    return {
+      phoneCandidate: verifiedCandidate,
+      phoneDisplay:
+        verifiedCandidate?.display ?? rawContentCandidate?.display ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function buildUnavailableEnvelope(params: {
@@ -510,61 +696,44 @@ export async function fetchAgricultureContactsContext(
     });
   }
 
-  let geminiConfig;
-  try {
-    geminiConfig = getGeminiServerConfig(options.env);
-  } catch (error) {
-    const message =
-      error instanceof ServerEnvError
-        ? error.message
-        : "Gemini server credentials are not configured.";
-    return buildUnavailableEnvelope({
-      retrievedAt,
-      geographicResolution: locality.resolution,
-      errorMessage: message,
-    });
-  }
-
-  const searchModels = getOrderedSearchGroundingModelChain(
-    geminiConfig.triagePrimaryModel
-  );
-  const prompt = buildContactsPrompt(locality.localityQuery);
-
-  const geminiResult = await executeSearchGroundedGeminiPrompt({
-    prompt,
-    apiKeys: geminiConfig.apiKeys,
-    models: searchModels,
-    fetchImpl,
-    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  });
-
-  if (!geminiResult.ok) {
-    return buildUnavailableEnvelope({
-      retrievedAt,
-      geographicResolution: locality.resolution,
-      errorMessage: geminiResult.errorMessage,
-    });
-  }
-
-  let contacts: AgricultureContactItem[];
-  try {
-    contacts = await normalizeAndVerifyContacts({
-      rawText: geminiResult.text,
-      groundingChunks: geminiResult.groundingChunks,
-      retrievedAt,
-      district: locality.district,
-      municipality: locality.municipality,
-      defaultServiceArea: locality.localityQuery,
-      fetchImpl,
-    });
-  } catch {
+  const tavilyApiKey = options.env
+    ? options.env.TAVILY_API_KEY
+    : process.env.TAVILY_API_KEY;
+  if (!tavilyApiKey?.trim()) {
     return buildUnavailableEnvelope({
       retrievedAt,
       geographicResolution: locality.resolution,
       errorMessage:
-        "Gemini contact search output did not match the expected agriculture contacts JSON schema.",
+        "TAVILY_API_KEY is not configured on the server; official agriculture contacts cannot be searched.",
     });
   }
+
+  let searchResults: TavilySearchResult[];
+  try {
+    searchResults = await searchTavilyContacts({
+      apiKey: tavilyApiKey.trim(),
+      query: buildTavilyContactsQuery(locality.localityQuery),
+      fetchImpl,
+      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    });
+  } catch (error) {
+    return buildUnavailableEnvelope({
+      retrievedAt,
+      geographicResolution: locality.resolution,
+      errorMessage:
+        error instanceof TavilySearchError
+          ? error.message
+          : "Tavily Search request failed.",
+    });
+  }
+
+  const contacts = await normalizeTavilyContacts({
+    searchResults,
+    retrievedAt,
+    district: locality.district,
+    municipality: locality.municipality,
+    fetchImpl,
+  });
 
   const genericReferralNote = buildGenericReferralNote(
     locality.district,
@@ -581,7 +750,7 @@ export async function fetchAgricultureContactsContext(
     geographic_resolution: locality.resolution,
     status: hasVerifiedContact ? "available" : "no_verified_contact",
     data: {
-      model_used: geminiResult.modelUsed,
+      research_provider: "Tavily Search",
       contacts,
       generic_referral_note: genericReferralNote,
     },
