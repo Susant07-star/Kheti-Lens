@@ -109,6 +109,14 @@ export interface SeasonalAlertsContextData {
   alerts: SeasonalAlertItem[];
 }
 
+export interface VerifiedOfficeLocation {
+  latitude: number;
+  longitude: number;
+  location_source: string;
+  address_label?: string;
+  maps_url: string;
+}
+
 export interface AgricultureContactItem {
   organization_name: string;
   person_or_office_name: string;
@@ -120,6 +128,7 @@ export interface AgricultureContactItem {
   source_title: string;
   retrieved_at: string;
   verification_status: "verified" | "unverified";
+  office_location?: VerifiedOfficeLocation;
 }
 
 export interface AgricultureContactsContextData {
