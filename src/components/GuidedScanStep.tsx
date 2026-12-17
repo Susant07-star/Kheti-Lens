@@ -2,13 +2,17 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowRight,
   Camera,
   Check,
   Gauge,
   ImagePlus,
+  Loader2,
   Mic,
   MicOff,
+  Radio,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { t } from "@/data/i18n";
@@ -17,13 +21,20 @@ import {
   evaluateImageFile,
   runGuidedCaptureWindow,
 } from "@/lib/image-quality";
+import type { LiveConnectionState } from "@/types/live";
 import type { CapturedEvidenceFrame, Language } from "@/types/ui";
 
 interface GuidedScanStepProps {
   language: Language;
   lowBandwidth: boolean;
   micMuted: boolean;
+  liveState: LiveConnectionState;
+  liveModelUsed: string | null;
+  liveError: string | null;
+  latestTranscriptText: string | null;
   evidenceFrames: CapturedEvidenceFrame[];
+  onStartLiveVoice: () => void;
+  onReconnectLiveVoice: () => void;
   onToggleLowBandwidth: () => void;
   onToggleMute: () => void;
   onFrameCaptured: (frame: CapturedEvidenceFrame) => void;
@@ -35,7 +46,13 @@ export function GuidedScanStep({
   language,
   lowBandwidth,
   micMuted,
+  liveState,
+  liveModelUsed,
+  liveError,
+  latestTranscriptText,
   evidenceFrames,
+  onStartLiveVoice,
+  onReconnectLiveVoice,
   onToggleLowBandwidth,
   onToggleMute,
   onFrameCaptured,
@@ -202,8 +219,83 @@ export function GuidedScanStep({
     }
   };
 
+  const isLiveConnecting =
+    liveState === "provisioning_token" ||
+    liveState === "connecting" ||
+    liveState === "reconnecting";
+  const isLiveConnected = liveState === "connected";
+
   return (
     <div className="space-y-3.5">
+      {/* Compact Voice-Only Live Consultation Strip (Phase 4: Voice active, Camera not streamed to Gemini) */}
+      <div className="rounded-2xl bg-[#0F3D2E] px-3.5 py-2.5 text-white shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            {isLiveConnected ? (
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400" />
+              </span>
+            ) : isLiveConnecting ? (
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-300" />
+            ) : (
+              <Radio className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+            )}
+            <span className="truncate font-bold">
+              {isLiveConnected
+                ? language === "ne"
+                  ? `Gemini Live आवाज सक्रिय (${liveModelUsed ?? "Live"})`
+                  : `Gemini Live Voice Active (${liveModelUsed ?? "Live"})`
+                : isLiveConnecting
+                  ? language === "ne"
+                    ? "Gemini Live आवाज जोडिँदै..."
+                    : "Connecting Gemini Live Voice..."
+                  : language === "ne"
+                    ? "Gemini Live आवाज बन्द छ"
+                    : "Gemini Live Voice Idle"}
+            </span>
+          </div>
+
+          {!isLiveConnected && (
+            <button
+              type="button"
+              disabled={isLiveConnecting}
+              onClick={
+                liveState === "error" ? onReconnectLiveVoice : onStartLiveVoice
+              }
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-400 px-2.5 py-1 text-[11px] font-extrabold text-[#0F3D2E] disabled:opacity-50"
+            >
+              {liveState === "error" && <RefreshCw className="h-3 w-3" />}
+              {liveState === "error"
+                ? language === "ne"
+                  ? "पुनः जोड्नुहोस्"
+                  : "Retry Voice"
+                : language === "ne"
+                  ? "आवाज सुरु"
+                  : "Start Voice"}
+            </button>
+          )}
+        </div>
+
+        {latestTranscriptText && (
+          <p className="mt-1.5 truncate border-t border-white/10 pt-1.5 text-[11px] text-emerald-100/90">
+            {latestTranscriptText}
+          </p>
+        )}
+      </div>
+
+      {liveError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-2xl bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 ring-1 ring-rose-200"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+          <div className="min-w-0 flex-1 text-[11px] font-medium text-rose-900">
+            {liveError}
+          </div>
+        </div>
+      )}
+
       {/* Native Mobile Camera Card */}
       <section className="relative overflow-hidden rounded-3xl bg-stone-950 text-white shadow-lg">
         {/* Minimal Floating Top HUD */}
