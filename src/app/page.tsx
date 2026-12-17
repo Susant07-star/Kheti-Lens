@@ -38,7 +38,7 @@ const DEFAULT_CONSENT: ConsentState = {
 };
 
 export default function KhetiLensApp() {
-  const [language, setLanguage] = useState<Language>("ne");
+  const [language, setLanguage] = useState<Language>("en");
   const [stage, setStage] = useState<WorkflowStage>("AREA");
   const [isOnline, setIsOnline] = useState(true);
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
