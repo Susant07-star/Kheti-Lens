@@ -1,0 +1,31 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies and Next.js build output
+/node_modules/
+/.next/
+/out/
+/build/
+/coverage/
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.vercel
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Untracked local docs, rules, and AI instructions
+/docs/*
+!/docs/PROJECT_PROPOSAL.md
+!/docs/ROUND_2_SUBMISSION.md
+/U-Tech-Rules-and-details/
+/AGENTS.md
+/.cursor/
+/.github/
