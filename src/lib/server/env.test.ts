@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   getGeminiServerConfig,
   getOpenMeteoBaseUrl,
+  getOrderedSearchGroundingModelChain,
+  getOrderedTriageModelChain,
   getSupabaseServerConfig,
   parseGeminiApiKeys,
   ServerEnvError,
@@ -30,7 +32,22 @@ describe("getGeminiServerConfig", () => {
     expect(config.apiKeys).toEqual(["test-key-1"]);
     expect(config.livePrimaryModel).toBe("gemini-4-live");
     expect(config.liveFallbackModel).toBe("gemini-3.8-live");
-    expect(config.triagePrimaryModel).toBe("gemini-3.8-flash");
+    expect(config.triagePrimaryModel).toBe("gemini-4-hydrogen");
+    expect(getOrderedTriageModelChain(config.triagePrimaryModel)).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash-lite",
+    ]);
+    expect(
+      getOrderedSearchGroundingModelChain(config.triagePrimaryModel)
+    ).toEqual([
+      "gemini-2.5-flash",
+      "gemini-4-hydrogen",
+      "gemini-3.8-flash",
+      "gemini-3.6-flash",
+      "gemini-3.5-flash-lite",
+    ]);
   });
 
   it("rejects deprecated gemini-2.5-flash and unverified gemini-3.7 models explicitly", () => {
