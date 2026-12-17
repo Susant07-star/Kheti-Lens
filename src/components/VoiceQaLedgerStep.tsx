@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  AlertCircle,
   CameraOff,
   Check,
   ChevronDown,
@@ -9,10 +10,15 @@ import {
   Loader2,
   Mic,
   MicOff,
+  PhoneOff,
+  Radio,
+  RefreshCw,
+  Send,
   Sparkles,
   X,
 } from "lucide-react";
 import { t } from "@/data/i18n";
+import type { LiveConnectionState } from "@/types/live";
 import type {
   CapturedEvidenceFrame,
   EvidenceLedgerEntry,
@@ -23,12 +29,19 @@ import type {
 interface VoiceQaLedgerStepProps {
   language: Language;
   micMuted: boolean;
+  liveState: LiveConnectionState;
+  liveModelUsed: string | null;
+  liveError: string | null;
   evidenceFrames: CapturedEvidenceFrame[];
   ledger: EvidenceLedgerEntry[];
   transcript: TranscriptTurn[];
   farmerNotes: string;
   isSubmittingTriage: boolean;
   triageError: string | null;
+  onStartLiveVoice: () => void;
+  onReconnectLiveVoice: () => void;
+  onDisconnectLiveVoice: () => void;
+  onSendLiveText: (message: string) => boolean;
   onToggleMute: () => void;
   onFarmerNotesChange: (val: string) => void;
   onAddFarmerFact: (factText: string) => void;
@@ -49,12 +62,19 @@ const SYMPTOM_CHIPS = [
 export function VoiceQaLedgerStep({
   language,
   micMuted,
+  liveState,
+  liveModelUsed,
+  liveError,
   evidenceFrames,
   ledger,
   transcript,
   farmerNotes,
   isSubmittingTriage,
   triageError,
+  onStartLiveVoice,
+  onReconnectLiveVoice,
+  onDisconnectLiveVoice,
+  onSendLiveText,
   onToggleMute,
   onFarmerNotesChange,
   onAddFarmerFact,
@@ -65,9 +85,16 @@ export function VoiceQaLedgerStep({
 }: VoiceQaLedgerStepProps) {
   const copy = t(language);
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
-  const [showLog, setShowLog] = useState(false);
+  const [showLog, setShowLog] = useState(true);
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
+  const [liveTextInput, setLiveTextInput] = useState("");
+
+  const isConnecting =
+    liveState === "provisioning_token" ||
+    liveState === "connecting" ||
+    liveState === "reconnecting";
+  const isConnected = liveState === "connected";
 
   const toggleChip = (chip: (typeof SYMPTOM_CHIPS)[number]) => {
     if (selectedChips.includes(chip.id)) return;
@@ -75,33 +102,172 @@ export function VoiceQaLedgerStep({
     onAddFarmerFact(chip.en);
   };
 
+  const handleSendTextSubmit = () => {
+    const trimmed = liveTextInput.trim();
+    if (!trimmed) return;
+    if (onSendLiveText(trimmed)) {
+      setLiveTextInput("");
+    }
+  };
+
+  const statusSubtitle = (() => {
+    if (liveState === "provisioning_token" || liveState === "connecting") {
+      return language === "ne"
+        ? "सुरक्षित टोकनबाट Gemini Live आवाज जोडिँदै..."
+        : "Connecting voice-only Gemini Live session...";
+    }
+    if (liveState === "reconnecting") {
+      return language === "ne"
+        ? "सत्र पुनः जडान हुँदैछ..."
+        : "Reconnecting Live voice session...";
+    }
+    if (isConnected) {
+      return language === "ne"
+        ? `आवाज सक्रिय (${liveModelUsed ?? "Live"}) · क्यामेरा बन्द`
+        : `Voice live (${liveModelUsed ?? "Live"}) · Camera streaming off`;
+    }
+    return copy.qaSub;
+  })();
+
   return (
     <div className="space-y-4">
-      {/* Slim Camera-Off Voice Status Pill */}
-      <div className="flex items-center justify-between rounded-2xl bg-[#0F3D2E] px-4 py-3 text-white shadow-sm">
-        <div className="flex items-center gap-2.5">
-          <CameraOff className="h-4 w-4 text-emerald-300" />
-          <div>
-            <div className="text-sm font-extrabold">{copy.qaTitle}</div>
-            <div className="text-[11px] text-emerald-100/80">{copy.qaSub}</div>
+      {/* Voice-Only Gemini Live Session Control Card */}
+      <div className="rounded-2xl bg-[#0F3D2E] p-4 text-white shadow-sm">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {isConnected ? (
+              <span className="relative flex h-3 w-3 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-300 opacity-75" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-emerald-400" />
+              </span>
+            ) : isConnecting ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-300" />
+            ) : (
+              <CameraOff className="h-4 w-4 shrink-0 text-emerald-300" />
+            )}
+            <div className="min-w-0">
+              <div className="truncate text-sm font-extrabold">
+                {copy.qaTitle}
+              </div>
+              <div className="truncate text-[11px] text-emerald-100/85">
+                {statusSubtitle}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {isConnected ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
+                  className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                    micMuted ? "bg-rose-600 text-white" : "bg-white/15 text-white"
+                  }`}
+                >
+                  {micMuted ? (
+                    <MicOff className="h-4 w-4" />
+                  ) : (
+                    <Mic className="h-4 w-4 text-emerald-300" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={onDisconnectLiveVoice}
+                  aria-label="End Live voice session"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 text-rose-200 transition hover:bg-rose-600 hover:text-white"
+                >
+                  <PhoneOff className="h-4 w-4" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={isConnecting}
+                onClick={
+                  liveState === "error" ? onReconnectLiveVoice : onStartLiveVoice
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 text-xs font-extrabold text-[#0F3D2E] transition hover:bg-emerald-300 disabled:opacity-50"
+              >
+                {isConnecting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : liveState === "error" ? (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                ) : (
+                  <Radio className="h-3.5 w-3.5" />
+                )}
+                {liveState === "error"
+                  ? language === "ne"
+                    ? "पुनः जोड्नुहोस्"
+                    : "Reconnect"
+                  : language === "ne"
+                    ? "आवाज सुरु गर्नुहोस्"
+                    : "Start Voice"}
+              </button>
+            )}
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleMute}
-          aria-label={micMuted ? "Unmute microphone" : "Mute microphone"}
-          className={`flex h-10 w-10 items-center justify-center rounded-xl transition ${
-            micMuted ? "bg-rose-600 text-white" : "bg-white/15 text-white"
-          }`}
-        >
-          {micMuted ? (
-            <MicOff className="h-4 w-4" />
-          ) : (
-            <Mic className="h-4 w-4 text-emerald-300" />
-          )}
-        </button>
+        {/* Optional text message into active Live voice session (handy in noisy rooms or without mic) */}
+        {isConnected && (
+          <div className="mt-3 flex items-center gap-2 border-t border-white/10 pt-3">
+            <input
+              type="text"
+              value={liveTextInput}
+              onChange={(e) => setLiveTextInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleSendTextSubmit();
+                }
+              }}
+              placeholder={
+                language === "ne"
+                  ? "बोल्नुहोस् वा यहाँ टाइप गरी पठाउनुहोस्..."
+                  : "Speak into your mic, or type to ask Live voice..."
+              }
+              className="h-9 flex-1 rounded-xl bg-white/10 px-3 text-xs text-white placeholder:text-emerald-100/60 focus:bg-white/15 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleSendTextSubmit}
+              disabled={!liveTextInput.trim()}
+              aria-label="Send message to Live session"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-400 text-[#0F3D2E] disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Visible Live Voice Connection Error State */}
+      {liveError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-2xl bg-rose-50 px-4 py-3 text-xs text-rose-950 ring-1 ring-rose-200"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+            <div>
+              <div className="font-extrabold">
+                {language === "ne"
+                  ? "Live आवाज जडान समस्या"
+                  : "Live Voice Connection Issue"}
+              </div>
+              <p className="mt-0.5 text-[11px] text-rose-800">{liveError}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onReconnectLiveVoice}
+            className="shrink-0 rounded-xl bg-rose-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-800"
+          >
+            {language === "ne" ? "फेरि प्रयास" : "Retry"}
+          </button>
+        </div>
+      )}
 
       {/* Quick Tap Symptom Chips + Short Note */}
       <section className="rounded-3xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80 sm:p-5">
@@ -210,13 +376,24 @@ export function VoiceQaLedgerStep({
 
         {showLog && (
           <div className="max-h-60 space-y-2 overflow-y-auto border-t border-stone-100 bg-stone-50/60 p-3 text-xs">
+            {transcript.length === 0 && ledger.length === 0 && (
+              <p className="py-2 text-center text-[11px] text-stone-400">
+                {language === "ne"
+                  ? "आवाज वार्तालाप सुरु भएपछि ट्रान्सक्रिप्ट यहाँ देखिनेछ।"
+                  : "Live voice transcripts will appear here once you start speaking."}
+              </p>
+            )}
+
             {transcript.map((turn) => (
               <div
                 key={turn.id}
                 className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200/70"
               >
                 <div className="flex items-center justify-between text-[10px] font-bold text-stone-400">
-                  <span>{turn.speaker.toUpperCase()}</span>
+                  <span>
+                    {turn.speaker.toUpperCase()}
+                    {turn.corrected ? " · EDITED" : ""}
+                  </span>
                   <button
                     type="button"
                     onClick={() => {
