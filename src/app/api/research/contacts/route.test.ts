@@ -86,6 +86,12 @@ describe("fetchAgricultureContactsContext", () => {
                             source_url: "https://akcchitwan.bagamati.gov.np/contact",
                             source_title: "AKC Chitwan",
                           },
+                          {
+                            organization_name: "Unverified External Listing",
+                            phone_display: "9800000000",
+                            source_url: "https://example.com/contact",
+                            source_title: "External Listing",
+                          },
                         ],
                       }),
                     },
@@ -157,6 +163,11 @@ describe("fetchAgricultureContactsContext", () => {
     expect(envelope.geographic_resolution).toBe("ward");
     expect(envelope.data?.model_used).toBe("gemini-2.5-flash");
     expect(envelope.data?.contacts).toHaveLength(2);
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === "https://example.com/contact"
+      )
+    ).toBe(false);
 
     const verifiedContact = envelope.data!.contacts[0];
     expect(verifiedContact.verification_status).toBe("verified");

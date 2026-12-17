@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AreaConsentStep } from "@/components/AreaConsentStep";
 import { GuidedScanStep } from "@/components/GuidedScanStep";
 import { LocalContextPanel } from "@/components/LocalContextPanel";
@@ -10,6 +10,8 @@ import { TopBar } from "@/components/TopBar";
 import { TriageResultView } from "@/components/TriageResultView";
 import { VoiceQaLedgerStep } from "@/components/VoiceQaLedgerStep";
 import { t } from "@/data/i18n";
+import { PILOT_CROP } from "@/data/pilot-crop";
+import { LiveVoiceSessionClient } from "@/lib/client/live-voice-client";
 import {
   deleteOfflineCase,
   listOfflineCases,
@@ -42,6 +44,7 @@ const DEFAULT_CONSENT: ConsentState = {
 };
 
 export default function KhetiLensApp() {
+  const [hasMounted, setHasMounted] = useState(false);
   const [language, setLanguage] = useState<Language>("en");
   const [stage, setStage] = useState<WorkflowStage>("AREA");
   const [isOnline, setIsOnline] = useState(true);
@@ -60,6 +63,13 @@ export default function KhetiLensApp() {
 
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
+  const [liveState, setLiveState] = useState<LiveConnectionState>("idle");
+  const [liveModelUsed, setLiveModelUsed] = useState<string | null>(null);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const liveClientRef = useRef<LiveVoiceSessionClient | null>(null);
+  const activeTurnSpeakerRef = useRef<"farmer" | "assistant" | null>(null);
+  const injectedWeatherKeyRef = useRef<string | null>(null);
+
   const [evidenceFrames, setEvidenceFrames] = useState<CapturedEvidenceFrame[]>(
     []
   );
@@ -79,6 +89,7 @@ export default function KhetiLensApp() {
   const copy = t(language);
 
   useEffect(() => {
+    setHasMounted(true);
     void listOfflineCases().then(setPendingOfflineCases);
 
     fetch("/api/health")
@@ -262,10 +273,169 @@ export default function KhetiLensApp() {
     );
   };
 
+  const appendTranscriptChunk = useCallback(
+    (speaker: "farmer" | "assistant", chunkText: string) => {
+      if (!chunkText) return;
+
+      setTranscript((prev) => {
+        const last = prev[prev.length - 1];
+        if (
+          last &&
+          last.speaker === speaker &&
+          activeTurnSpeakerRef.current === speaker &&
+          !last.corrected
+        ) {
+          const updated = [...prev];
+          updated[updated.length - 1] = {
+            ...last,
+            text: `${last.text}${chunkText}`,
+          };
+          return updated;
+        }
+
+        activeTurnSpeakerRef.current = speaker;
+        return [
+          ...prev,
+          {
+            id: `trn-${Date.now().toString(36)}-${Math.random()
+              .toString(36)
+              .slice(2, 6)}`,
+            speaker,
+            text: chunkText.trimStart(),
+            timestamp: new Date().toISOString(),
+          },
+        ];
+      });
+    },
+    []
+  );
+
+  const ensureLiveClient = useCallback((): LiveVoiceSessionClient => {
+    if (!liveClientRef.current) {
+      liveClientRef.current = new LiveVoiceSessionClient({
+        onStateChange: (nextState, detail) => {
+          setLiveState(nextState);
+          if (detail?.modelUsed) {
+            setLiveModelUsed(detail.modelUsed);
+          }
+          if (nextState === "error") {
+            setLiveError(detail?.error ?? "Live voice connection failed.");
+          } else if (nextState === "connected") {
+            setLiveError(null);
+          }
+        },
+        onTranscriptChunk: (speaker, chunkText) => {
+          appendTranscriptChunk(speaker, chunkText);
+        },
+        onTurnBoundary: () => {
+          activeTurnSpeakerRef.current = null;
+        },
+      });
+    }
+    return liveClientRef.current;
+  }, [appendTranscriptChunk]);
+
+  const disconnectLiveVoice = useCallback(() => {
+    activeTurnSpeakerRef.current = null;
+    injectedWeatherKeyRef.current = null;
+    liveClientRef.current?.disconnect();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      liveClientRef.current?.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (
+      liveState === "connected" &&
+      weatherEnvelope?.status === "available" &&
+      weatherEnvelope.data &&
+      confirmedArea &&
+      confirmedArea.mode !== "VISUAL_ONLY"
+    ) {
+      const dedupeKey = `${confirmedArea.displayLabelEn}:${weatherEnvelope.retrieved_at}`;
+      if (injectedWeatherKeyRef.current !== dedupeKey) {
+        injectedWeatherKeyRef.current = dedupeKey;
+        liveClientRef.current?.injectNonInterruptingContext(
+          `Source: ${weatherEnvelope.source} (${weatherEnvelope.geographic_resolution}). Current model estimate: ${weatherEnvelope.data.current.temperature_c ?? "?"}°C, ${weatherEnvelope.data.current.relative_humidity_pct ?? "?"}% relative humidity, ${weatherEnvelope.data.current.precipitation_mm ?? 0} mm rain.`
+        );
+      }
+    }
+  }, [liveState, weatherEnvelope, confirmedArea]);
+
+  const handleStartLiveVoice = useCallback(() => {
+    if (!consent.liveMediaAndFinalAiConsented) {
+      setLiveError(
+        "Please accept Live voice & AI processing consent on Step 1 first."
+      );
+      return;
+    }
+
+    const client = ensureLiveClient();
+    const areaLabel =
+      confirmedArea && confirmedArea.mode !== "VISUAL_ONLY"
+        ? confirmedArea.displayLabelEn
+        : undefined;
+
+    void client.connect({
+      language,
+      crop: PILOT_CROP.nameEn,
+      areaLabel,
+      initialMuted: micMuted,
+      greetOnConnect: true,
+    });
+  }, [
+    consent.liveMediaAndFinalAiConsented,
+    confirmedArea,
+    ensureLiveClient,
+    language,
+    micMuted,
+  ]);
+
+  const handleReconnectLiveVoice = useCallback(() => {
+    const client = ensureLiveClient();
+    if (client.getState() === "idle") {
+      handleStartLiveVoice();
+      return;
+    }
+    void client.reconnectManual();
+  }, [ensureLiveClient, handleStartLiveVoice]);
+
+  const handleSendLiveText = useCallback(
+    (message: string): boolean => {
+      const sent = liveClientRef.current?.sendTextMessage(message) ?? false;
+      if (sent) {
+        activeTurnSpeakerRef.current = null;
+        setTranscript((prev) => [
+          ...prev,
+          {
+            id: `trn-${Date.now().toString(36)}`,
+            speaker: "farmer",
+            text: message.trim(),
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      }
+      return sent;
+    },
+    []
+  );
+
+  const handleToggleMute = useCallback(() => {
+    setMicMuted((prev) => {
+      const next = !prev;
+      liveClientRef.current?.setMuted(next);
+      return next;
+    });
+  }, []);
+
   const handleRunFinalTriage = async () => {
     setIsSubmittingTriage(true);
     setTriageError(null);
     try {
+      disconnectLiveVoice();
       setResultVisited(true);
       setStage("RESULT");
     } finally {
@@ -274,6 +444,9 @@ export default function KhetiLensApp() {
   };
 
   const handleResetCase = () => {
+    disconnectLiveVoice();
+    setLiveState("idle");
+    setLiveError(null);
     setEvidenceFrames([]);
     setLedger([]);
     setTranscript([]);
@@ -334,8 +507,21 @@ export default function KhetiLensApp() {
     (c) => c.status === "PENDING_REVIEW"
   ).length;
 
+  if (!hasMounted) {
+    return (
+      <div
+        suppressHydrationWarning
+        className="flex min-h-screen flex-col bg-[#F5F4EE]"
+      />
+    );
+  }
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F5F4EE]" lang={language}>
+    <div
+      suppressHydrationWarning
+      className="flex min-h-screen flex-col bg-[#F5F4EE]"
+      lang={language}
+    >
       <TopBar
         language={language}
         onLanguageChange={setLanguage}
@@ -348,7 +534,16 @@ export default function KhetiLensApp() {
         currentStage={stage}
         language={language}
         canNavigateTo={canNavigateTo}
-        onSelectStage={setStage}
+        onSelectStage={(nextStage) => {
+          setStage(nextStage);
+          if (
+            (nextStage === "SCAN" || nextStage === "QA_LEDGER") &&
+            liveState === "idle" &&
+            consent.liveMediaAndFinalAiConsented
+          ) {
+            handleStartLiveVoice();
+          }
+        }}
       />
 
       {/* Mobile-First Centered App Container */}
@@ -373,7 +568,10 @@ export default function KhetiLensApp() {
             backendHealthy={backendHealthy}
             onConfirmArea={handleConfirmArea}
             onConsentChange={setConsent}
-            onStartGuidedScan={() => setStage("SCAN")}
+            onStartGuidedScan={() => {
+              setStage("SCAN");
+              handleStartLiveVoice();
+            }}
           />
         )}
 
@@ -382,12 +580,30 @@ export default function KhetiLensApp() {
             language={language}
             lowBandwidth={lowBandwidth}
             micMuted={micMuted}
+            liveState={liveState}
+            liveModelUsed={liveModelUsed}
+            liveError={liveError}
+            latestTranscriptText={
+              transcript.length > 0
+                ? `${transcript[transcript.length - 1].speaker === "assistant" ? "AI" : "You"}: ${transcript[transcript.length - 1].text}`
+                : null
+            }
             evidenceFrames={evidenceFrames}
+            onStartLiveVoice={handleStartLiveVoice}
+            onReconnectLiveVoice={handleReconnectLiveVoice}
             onToggleLowBandwidth={() => setLowBandwidth((b) => !b)}
-            onToggleMute={() => setMicMuted((m) => !m)}
+            onToggleMute={handleToggleMute}
             onFrameCaptured={handleFrameCaptured}
             onDeleteFrame={handleDeleteFrame}
-            onStopVisualScan={() => setStage("QA_LEDGER")}
+            onStopVisualScan={() => {
+              setStage("QA_LEDGER");
+              if (
+                liveState === "idle" &&
+                consent.liveMediaAndFinalAiConsented
+              ) {
+                handleStartLiveVoice();
+              }
+            }}
           />
         )}
 
@@ -395,13 +611,20 @@ export default function KhetiLensApp() {
           <VoiceQaLedgerStep
             language={language}
             micMuted={micMuted}
+            liveState={liveState}
+            liveModelUsed={liveModelUsed}
+            liveError={liveError}
             evidenceFrames={evidenceFrames}
             ledger={ledger}
             transcript={transcript}
             farmerNotes={farmerNotes}
             isSubmittingTriage={isSubmittingTriage}
             triageError={triageError}
-            onToggleMute={() => setMicMuted((m) => !m)}
+            onStartLiveVoice={handleStartLiveVoice}
+            onReconnectLiveVoice={handleReconnectLiveVoice}
+            onDisconnectLiveVoice={disconnectLiveVoice}
+            onSendLiveText={handleSendLiveText}
+            onToggleMute={handleToggleMute}
             onFarmerNotesChange={setFarmerNotes}
             onAddFarmerFact={handleAddFarmerFact}
             onEditTranscriptTurn={handleEditTranscriptTurn}

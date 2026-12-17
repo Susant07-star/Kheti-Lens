@@ -59,13 +59,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isHttpsUrl(value: unknown): value is string {
+function isOfficialGovernmentUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.trim().length === 0) {
     return false;
   }
   try {
     const parsed = new URL(value.trim());
-    return parsed.protocol === "https:";
+    const hostname = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.port &&
+      (hostname === "gov.np" || hostname.endsWith(".gov.np"))
+    );
   } catch {
     return false;
   }
@@ -338,7 +345,7 @@ function resolveFallbackSourceUrlFromChunks(
   rawTitle: string,
   chunks: readonly GroundedWebChunk[]
 ): string {
-  if (isHttpsUrl(rawUrl)) {
+  if (isOfficialGovernmentUrl(rawUrl)) {
     return rawUrl;
   }
 
@@ -395,7 +402,7 @@ async function normalizeAndVerifyContacts(params: {
       params.groundingChunks
     );
 
-    if (!organizationName || !isHttpsUrl(sourceUrl)) {
+    if (!organizationName || !isOfficialGovernmentUrl(sourceUrl)) {
       continue;
     }
 
