@@ -152,6 +152,82 @@ describe("runFinalTriage", () => {
     expect(JSON.stringify(outcome)).not.toContain("server-key");
   });
 
+  it("sends the first crop image to AgriNet and keeps its numeric scores explicitly experimental", async () => {
+    const fetchMock = vi.fn<typeof fetch>((input) => {
+      if (String(input).includes("/predict")) {
+        return Promise.resolve(
+          Response.json({ scores: [0.82, 0.18] }, { status: 200 })
+        );
+      }
+      return Promise.resolve(
+        Response.json({
+          candidates: [
+            { content: { parts: [{ text: JSON.stringify(modelReport) }] } },
+          ],
+        })
+      );
+    });
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      {
+        fetchImpl: fetchMock,
+        env: {
+          GEMINI_API_KEYS: "server-key",
+          AGRINET_PREDICT_URL: "http://model-laptop.local:8000/predict",
+        },
+      }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const agriNetCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).includes("/predict")
+    );
+    expect(agriNetCall).toBeDefined();
+    expect(agriNetCall?.[1]?.method).toBe("POST");
+    expect(agriNetCall?.[1]?.body).toBeInstanceOf(FormData);
+    expect((agriNetCall?.[1]?.body as FormData).get("file")).toBeInstanceOf(Blob);
+    expect(outcome).toMatchObject({
+      ok: true,
+      report: { summary: modelReport.summary },
+      experimentalAgriNet: {
+        label: "Experimental AgriNet scores (unlabeled; not a diagnosis)",
+        status: "available",
+        scores: [0.82, 0.18],
+      },
+    });
+    expect(JSON.stringify(outcome?.ok ? outcome.report : outcome)).not.toContain("0.82");
+  });
+
+  it("keeps Gemini triage successful when the optional AgriNet service is unavailable", async () => {
+    const fetchMock = vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        String(input).includes("/predict")
+          ? new Response("model offline", { status: 503 })
+          : Response.json({
+              candidates: [
+                { content: { parts: [{ text: JSON.stringify(modelReport) }] } },
+              ],
+            })
+      )
+    );
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      {
+        fetchImpl: fetchMock,
+        env: {
+          GEMINI_API_KEYS: "server-key",
+          AGRINET_PREDICT_URL: "http://model-laptop.local:8000/predict",
+        },
+      }
+    );
+
+    expect(outcome).toMatchObject({
+      ok: true,
+      report: { model_used: "gemini-4-hydrogen" },
+      experimentalAgriNet: { status: "unavailable", scores: null },
+    });
+  });
+
   it("retries one HTTP 503 with the same model and returns a valid result", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
