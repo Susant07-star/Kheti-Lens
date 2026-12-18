@@ -49,6 +49,56 @@ describe("parseNepalPhoneCandidate & doesSourceTextContainPhone", () => {
 describe("fetchAgricultureContactsContext", () => {
   const fixedNow = () => new Date("2026-12-17T14:30:00.000Z");
 
+  it("rotates through comma-separated independent keys after rate limits", async () => {
+    let tavilyRequestCount = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      if (String(input) !== "https://api.tavily.com/search") {
+        return new Response("Not Found", { status: 404 });
+      }
+
+      tavilyRequestCount += 1;
+      const authorization = new Headers(init?.headers).get("Authorization");
+      if (tavilyRequestCount === 1) {
+        expect(authorization).toBe("Bearer primary-tavily-key");
+        return new Response("rate limited", {
+          status: 429,
+          headers: { "Retry-After": "12" },
+        });
+      }
+
+      if (tavilyRequestCount === 2) {
+        expect(authorization).toBe("Bearer first-backup-key");
+        return new Response("rate limited", { status: 429 });
+      }
+
+      expect(authorization).toBe("Bearer second-backup-key");
+      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+    });
+
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: {
+          TAVILY_API_KEY: "primary-tavily-key, first-backup-key ",
+          TAVILY_API_KEYS: " first-backup-key, second-backup-key ",
+        },
+      }
+    );
+
+    expect(tavilyRequestCount).toBe(3);
+    expect(envelope.status).toBe("no_verified_contact");
+    expect(fetchMock.mock.calls.some(([input]) =>
+      String(input).includes("nominatim.openstreetmap.org")
+    )).toBe(false);
+  });
+
   it("verifies phone numbers against cited source HTML, attaches sourced Nominatim office coordinates, and withholds phone_e164 for unverified numbers", async () => {
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input);

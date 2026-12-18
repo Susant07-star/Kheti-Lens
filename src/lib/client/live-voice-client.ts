@@ -798,9 +798,7 @@ export class LiveVoiceSessionClient {
       ) {
         this.hasSentGreetingForCurrentRun = true;
         const greetingPrompt =
-          this.lastConnectParams.language === "ne"
-            ? "प्राकृतिक र आत्मीय नेपालीमा छोटो अभिवादन गर्नुहोस्, आफूलाई खेती लेन्स भनेर चिनाउनुहोस्, र पहिले किसानलाई कुन बाली लगाउनुभएको छ भनेर सोध्नुहोस्। गोलभेडा वा अरू कुनै बाली हो भनेर अनुमान नगर्नुहोस्।"
-            : "Greet the farmer warmly as Kheti Lens and first ask which crop they are growing. Do not assume tomato or any other crop.";
+          "प्राकृतिक र आत्मीय नेपालीमा छोटो अभिवादन गर्नुहोस्, आफूलाई खेती लेन्स भनेर चिनाउनुहोस्, र पहिले किसानलाई कुन बाली लगाउनुभएको छ भनेर सोध्नुहोस्। गोलभेडा वा अरू कुनै बाली हो भनेर अनुमान नगर्नुहोस्। किसानले अंग्रेजीमा बोल्नुभएमा त्यसपछि अंग्रेजीमै जवाफ दिनुहोस्।";
         this.sendJson({
           realtimeInput: {
             text: greetingPrompt,

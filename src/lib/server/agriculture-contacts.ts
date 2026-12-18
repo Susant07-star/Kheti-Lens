@@ -23,7 +23,7 @@ export const AGRICULTURE_CONTACTS_SOURCE =
   "Tavily Search + Official Nepal Government Source Verification (Krishi Gyan Kendra / Municipal Krishi Shakha)";
 
 class TavilySearchError extends Error {
-  constructor(message: string) {
+  constructor(message: string, public readonly status?: number) {
     super(message);
     this.name = "TavilySearchError";
   }
@@ -404,7 +404,8 @@ async function searchTavilyContacts(params: {
     throw new TavilySearchError(
       `Tavily Search failed with HTTP ${response.status}${
         retryAfter ? ` (Retry-After: ${retryAfter})` : ""
-      }.`
+      }.`,
+      response.status
     );
   }
 
@@ -416,6 +417,48 @@ async function searchTavilyContacts(params: {
   }
 
   return parseTavilySearchResults(payload);
+}
+
+async function searchTavilyWithKeyFailover(params: {
+  apiKeys: readonly string[];
+  query: string;
+  timeoutMs: number;
+  fetchImpl: typeof fetch;
+}): Promise<TavilySearchResult[]> {
+  for (let index = 0; index < params.apiKeys.length; index += 1) {
+    try {
+      return await searchTavilyContacts({
+        apiKey: params.apiKeys[index],
+        query: params.query,
+        timeoutMs: params.timeoutMs,
+        fetchImpl: params.fetchImpl,
+      });
+    } catch (error) {
+      const hasNextKey = index < params.apiKeys.length - 1;
+      if (
+        !(error instanceof TavilySearchError) ||
+        error.status !== 429 ||
+        !hasNextKey
+      ) {
+        throw error;
+      }
+    }
+  }
+
+  return [];
+}
+
+function getTavilyApiKeys(env: Record<string, string | undefined>): string[] {
+  return Array.from(
+    new Set(
+      [
+        ...(env.TAVILY_API_KEY?.split(",") ?? []),
+        ...(env.TAVILY_API_KEYS?.split(",") ?? []),
+      ]
+        .map((key) => key?.trim())
+        .filter((key): key is string => Boolean(key))
+    )
+  );
 }
 
 function normalizeLocalityForMatching(value: string): string {
@@ -698,10 +741,8 @@ export async function fetchAgricultureContactsContext(
     });
   }
 
-  const tavilyApiKey = options.env
-    ? options.env.TAVILY_API_KEY
-    : process.env.TAVILY_API_KEY;
-  if (!tavilyApiKey?.trim()) {
+  const tavilyApiKeys = getTavilyApiKeys(options.env ?? process.env);
+  if (tavilyApiKeys.length === 0) {
     return buildUnavailableEnvelope({
       retrievedAt,
       geographicResolution: locality.resolution,
@@ -712,8 +753,8 @@ export async function fetchAgricultureContactsContext(
 
   let searchResults: TavilySearchResult[];
   try {
-    searchResults = await searchTavilyContacts({
-      apiKey: tavilyApiKey.trim(),
+    searchResults = await searchTavilyWithKeyFailover({
+      apiKeys: tavilyApiKeys,
       query: buildTavilyContactsQuery(locality.localityQuery),
       fetchImpl,
       timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,

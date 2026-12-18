@@ -128,6 +128,7 @@ export function LocalContextPanel({
     area,
     agricultureContactsEnvelope?.data?.contacts ?? []
   );
+  const agricultureContactListingsFound = rankedAgricultureContacts.length > 0;
   const agricultureContactsStatusLabel = agricultureContactsLoading
     ? language === "ne"
       ? "खोज्दैछ"
@@ -137,9 +138,13 @@ export function LocalContextPanel({
         ? "प्रमाणित सम्पर्क"
         : "Verified contact"
       : agricultureContactsEnvelope?.status === "no_verified_contact"
-        ? language === "ne"
-          ? "नम्बर प्रमाणित छैन"
-          : "No verified number"
+        ? agricultureContactListingsFound
+          ? language === "ne"
+            ? "नम्बर प्रमाणित छैन"
+            : "Number not verified"
+          : language === "ne"
+            ? "कार्यालय भेटिएन"
+            : "Office not found"
         : agricultureContactsEnvelope?.status === "stale"
           ? language === "ne"
             ? "पुरानो जानकारी"
@@ -175,9 +180,13 @@ export function LocalContextPanel({
             ? "Tavily API key स्वीकार भएन। .env मा सक्रिय TAVILY_API_KEY राखेर Next.js पुनः सुरु गर्नुहोस्।"
             : "Tavily rejected the API key. Set an active TAVILY_API_KEY in .env, then restart Next.js."
           : agricultureContactsNoVerifiedNumber
-            ? language === "ne"
-              ? "प्रमाणित फोन नम्बर भेटिएन। नजिकको कृषि शाखा वा कृषि ज्ञान केन्द्रमा सोध्नुहोस्।"
-              : "No verified phone found. Ask your municipal Agriculture Section or district Agriculture Knowledge Center."
+            ? agricultureContactListingsFound
+              ? language === "ne"
+                ? "कार्यालय भेटियो, तर यसको सार्वजनिक फोन पुष्टि गर्न सकिएन। फेरि खोज्नुहोस् वा नजिकको कृषि शाखामा सोध्नुहोस्।"
+                : "An office listing was found, but its public phone could not be verified. Retry the search or ask your municipal Agriculture Section."
+              : language === "ne"
+                ? "यस स्थानका लागि आधिकारिक कृषि कार्यालय भेटिएन। फेरि खोज्नुहोस् वा नजिकको कृषि शाखामा सोध्नुहोस्।"
+                : "No matching official agriculture office was found for this area. Retry the search or ask your municipal Agriculture Section."
             : (agricultureContactsEnvelope?.error_message ??
               (language === "ne"
                 ? "स्थान पुष्टि भएपछि नजिकका कृषि सम्पर्क देखिनेछन्।"
@@ -571,7 +580,8 @@ export function LocalContextPanel({
                 )}
               </ul>
             )}
-            {agricultureContactsEnvelope?.status === "unavailable" &&
+            {(agricultureContactsEnvelope?.status === "unavailable" ||
+              agricultureContactsEnvelope?.status === "no_verified_contact") &&
               !agricultureContactsRateLimited && (
                 <button
                   type="button"
