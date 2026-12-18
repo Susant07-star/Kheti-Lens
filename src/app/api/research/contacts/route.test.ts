@@ -49,6 +49,64 @@ describe("parseNepalPhoneCandidate & doesSourceTextContainPhone", () => {
 describe("fetchAgricultureContactsContext", () => {
   const fixedNow = () => new Date("2026-12-17T14:30:00.000Z");
 
+  it("shows active district partners in demo mode even when they are non-demo and have no map pin", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(String(input));
+      expect(url.pathname).toBe("/rest/v1/partner_organizations");
+      expect(url.searchParams.get("is_active")).toBe("eq.true");
+      expect(url.searchParams.get("district")).toBe("ilike.%Chitwan%");
+      expect(url.searchParams.has("is_demo")).toBe(false);
+      return new Response(
+        JSON.stringify([
+          {
+            display_name: "Test Chitwan Agriculture Office",
+            organization_type: "krishi_gyan_kendra",
+            is_demo: false,
+            district: "Chitwan",
+            municipality: "Bharatpur",
+            service_area: null,
+            phone_display: "9800000000",
+            website_url: null,
+            verified_source_url: null,
+            latitude: null,
+            longitude: null,
+          },
+        ]),
+        { status: 200 }
+      );
+    });
+
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Chitwan",
+        municipality: "Ratnanagar",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: {
+          NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE: "demo",
+          NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test",
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
+          SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+        },
+      }
+    );
+
+    expect(envelope.data?.contacts).toHaveLength(1);
+    expect(envelope.data?.contacts[0]).toMatchObject({
+      organization_name: "Test Chitwan Agriculture Office",
+      phone_display: "9800000000",
+      phone_e164: null,
+      verification_status: "unverified",
+    });
+    expect(envelope.data?.contacts[0].office_location).toBeUndefined();
+    expect(envelope.data?.listing_mode).toBe("official_search");
+    expect(envelope.status).toBe("no_verified_contact");
+  });
+
   it("rotates through comma-separated keys after rate limits and upstream failures", async () => {
     let tavilyRequestCount = 0;
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {

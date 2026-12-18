@@ -25,13 +25,24 @@ const DEMO_DIRECTORY_SOURCE = "Kheti Lens demo partner directory";
 type DemoPartnerDirectoryRow = {
   display_name: string;
   organization_type: string;
+  is_demo: boolean;
   district: string;
   municipality: string;
   service_area: string | null;
   phone_display: string | null;
   website_url: string | null;
+  verified_source_url: string | null;
   latitude: number | null;
   longitude: number | null;
+};
+
+type VerifiedPartnerDirectoryRow = {
+  display_name: string;
+  district: string;
+  municipality: string;
+  service_area: string | null;
+  verified_source_url: string;
+  phone_display: string | null;
 };
 
 export const AGRICULTURE_CONTACTS_SOURCE =
@@ -705,10 +716,9 @@ async function fetchDemoPartnerDirectory(params: {
   }
 
   const query = new URLSearchParams({
-    select: "display_name,organization_type,district,municipality,service_area,phone_display,website_url,latitude,longitude",
+    select: "display_name,organization_type,is_demo,district,municipality,service_area,phone_display,website_url,verified_source_url,latitude,longitude",
     is_active: "eq.true",
-    is_demo: "eq.true",
-    district: `ilike.${params.district}`,
+    district: `ilike.%${params.district}%`,
     order: "display_name.asc",
     limit: "30",
   });
@@ -751,56 +761,140 @@ async function fetchDemoPartnerDirectory(params: {
   }
 
   const contacts: AgricultureContactItem[] = rows
-    .filter((row) =>
-      row.latitude !== null &&
-      row.longitude !== null &&
-      Number.isFinite(row.latitude) &&
-      Number.isFinite(row.longitude) &&
-      isWithinNepalBounds(Number(row.latitude), Number(row.longitude))
-    )
     .map((row) => {
-      const latitude = Number(row.latitude);
-      const longitude = Number(row.longitude);
-      const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude}%2C${longitude}`;
+      const hasValidMapPin =
+        row.latitude !== null &&
+        row.longitude !== null &&
+        Number.isFinite(row.latitude) &&
+        Number.isFinite(row.longitude) &&
+        isWithinNepalBounds(Number(row.latitude), Number(row.longitude));
+      const latitude = hasValidMapPin ? Number(row.latitude) : null;
+      const longitude = hasValidMapPin ? Number(row.longitude) : null;
+      const officialSourceUrl = isOfficialNepalGovernmentUrl(
+        row.verified_source_url
+      )
+        ? row.verified_source_url
+        : null;
       return {
         organization_name: row.display_name,
         person_or_office_name: row.display_name,
-        role: "Kheti Lens demo partner",
+        role: row.is_demo ? "Kheti Lens demo partner" : "JTA / agriculture partner",
         service_area: row.service_area?.trim() || `${row.municipality}, ${row.district}`,
         phone_display: row.phone_display?.trim() || null,
         // Demo numbers are display-only. Never create a call or SMS action for them.
         phone_e164: null,
-        source_url: null,
-        source_title: DEMO_DIRECTORY_SOURCE,
+        source_url: row.is_demo ? null : officialSourceUrl,
+        source_title: row.is_demo
+          ? DEMO_DIRECTORY_SOURCE
+          : "Kheti Lens partner directory",
         retrieved_at: params.retrievedAt,
         verification_status: "unverified",
-        is_demo_listing: true,
-        website_url: row.website_url,
-        office_location: {
-          latitude,
-          longitude,
-          location_source: "Admin-entered demo pin",
-          address_label: `${row.display_name}, ${row.municipality}, ${row.district} (demo listing)`,
-          maps_url: mapsUrl,
-        },
+        ...(row.is_demo ? { is_demo_listing: true } : {}),
+        ...(row.is_demo && row.website_url ? { website_url: row.website_url } : {}),
+        ...(latitude !== null && longitude !== null
+          ? {
+              office_location: {
+                latitude,
+                longitude,
+                location_source: row.is_demo
+                  ? "Admin-entered demo pin"
+                  : "Admin-entered partner pin",
+                address_label: row.is_demo
+                  ? `${row.display_name}, ${row.municipality}, ${row.district} (demo listing)`
+                  : `${row.display_name}, ${row.municipality}, ${row.district}`,
+                maps_url: `https://www.google.com/maps/search/?api=1&query=${latitude}%2C${longitude}`,
+              },
+            }
+          : {}),
       };
     });
 
+  const hasDemoListings = contacts.some((contact) => contact.is_demo_listing);
+  const hasNonDemoListings = contacts.some((contact) => !contact.is_demo_listing);
+  const hasOnlyDemoListings = hasDemoListings && !hasNonDemoListings;
+
   return {
-    source: DEMO_DIRECTORY_SOURCE,
+    source: hasOnlyDemoListings
+      ? DEMO_DIRECTORY_SOURCE
+      : "Kheti Lens partner directory",
     retrieved_at: params.retrievedAt,
     valid_time: params.retrievedAt,
     geographic_resolution: "district",
-    status: contacts.length > 0 ? "available" : "no_verified_contact",
+    status: hasOnlyDemoListings ? "available" : "no_verified_contact",
     data: {
-      research_provider: "Admin-entered Kheti Lens directory",
-      listing_mode: "demo_partner_directory",
+      research_provider: hasOnlyDemoListings
+        ? "Admin-entered Kheti Lens directory"
+        : "Kheti Lens partner directory",
+      listing_mode: hasOnlyDemoListings
+        ? "demo_partner_directory"
+        : "official_search",
       contacts,
-      generic_referral_note: contacts.length > 0
+      generic_referral_note: hasOnlyDemoListings
         ? "Demo listing only. This is not a real public agriculture office; case PDFs go to the assigned in-app demo adviser."
-        : `No demo partner is configured for ${params.municipality}, ${params.district}. Add one in Admin review with a map pin.`,
+        : contacts.length > 0
+          ? buildGenericReferralNote(params.district, params.municipality)
+          : `No active partner listing was found for ${params.district}. Add or activate one in Admin review.`,
     },
   };
+}
+
+async function fetchVerifiedPartnerDirectory(params: {
+  district: string;
+  municipality: string;
+  retrievedAt: string;
+  fetchImpl: typeof fetch;
+  env: Record<string, string | undefined>;
+}): Promise<AgricultureContactItem[]> {
+  const config = getSupabaseServerConfig(params.env);
+  if (!config?.serviceRoleKey) return [];
+
+  const query = new URLSearchParams({
+    select: "display_name,district,municipality,service_area,verified_source_url,phone_display",
+    is_active: "eq.true",
+    is_demo: "eq.false",
+    district: `ilike.${params.district}`,
+    municipality: `ilike.${params.municipality}`,
+    order: "display_name.asc",
+    limit: String(MAX_CONTACTS_RETURNED),
+  });
+
+  try {
+    const response = await params.fetchImpl(
+      `${config.url}/rest/v1/partner_organizations?${query}`,
+      {
+        headers: {
+          apikey: config.serviceRoleKey,
+          Authorization: `Bearer ${config.serviceRoleKey}`,
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+      }
+    );
+    if (!response.ok) return [];
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) return [];
+
+    return (payload as VerifiedPartnerDirectoryRow[])
+      .filter((row) => isOfficialNepalGovernmentUrl(row.verified_source_url))
+      .map((row) => ({
+        organization_name: row.display_name,
+        person_or_office_name: row.display_name,
+        role: "JTA / agriculture partner",
+        service_area:
+          row.service_area?.trim() || `${row.municipality}, ${row.district}`,
+        // The directory's phone field is not checked against the cited source.
+        // Keep phone actions disabled until that verification happens.
+        phone_display: row.phone_display?.trim() || null,
+        phone_e164: null,
+        source_url: row.verified_source_url,
+        source_title: "Kheti Lens verified partner directory",
+        retrieved_at: params.retrievedAt,
+        verification_status: "unverified" as const,
+      }));
+  } catch {
+    return [];
+  }
 }
 
 async function fetchOfficialSourceDetails(params: {
@@ -924,8 +1018,32 @@ export async function fetchAgricultureContactsContext(
     });
   }
 
+  const partnerDirectoryContacts = await fetchVerifiedPartnerDirectory({
+    district: locality.district,
+    municipality: locality.municipality,
+    retrievedAt,
+    fetchImpl,
+    env,
+  });
   const tavilyApiKeys = getTavilyApiKeys(env);
   if (tavilyApiKeys.length === 0) {
+    if (partnerDirectoryContacts.length > 0) {
+      return {
+        source: "Kheti Lens verified partner directory",
+        retrieved_at: retrievedAt,
+        valid_time: retrievedAt,
+        geographic_resolution: locality.resolution,
+        status: "no_verified_contact",
+        data: {
+          research_provider: "Kheti Lens partner directory",
+          contacts: partnerDirectoryContacts,
+          generic_referral_note: buildGenericReferralNote(
+            locality.district,
+            locality.municipality
+          ),
+        },
+      };
+    }
     return buildUnavailableEnvelope({
       retrievedAt,
       geographicResolution: locality.resolution,
@@ -975,6 +1093,27 @@ export async function fetchAgricultureContactsContext(
       }
     }
   } catch (error) {
+    if (partnerDirectoryContacts.length > 0) {
+      return {
+        source: "Kheti Lens verified partner directory",
+        retrieved_at: retrievedAt,
+        valid_time: retrievedAt,
+        geographic_resolution: locality.resolution,
+        status: "no_verified_contact",
+        error_message:
+          error instanceof TavilySearchError
+            ? error.message
+            : "Tavily Search request failed.",
+        data: {
+          research_provider: "Kheti Lens partner directory",
+          contacts: partnerDirectoryContacts,
+          generic_referral_note: buildGenericReferralNote(
+            locality.district,
+            locality.municipality
+          ),
+        },
+      };
+    }
     return buildUnavailableEnvelope({
       retrievedAt,
       geographicResolution: locality.resolution,
@@ -989,6 +1128,17 @@ export async function fetchAgricultureContactsContext(
     locality.district,
     locality.municipality
   );
+  const partnerContactNames = new Set(
+    partnerDirectoryContacts.map((contact) =>
+      contact.organization_name.trim().toLowerCase()
+    )
+  );
+  contacts = [
+    ...partnerDirectoryContacts,
+    ...contacts.filter(
+      (contact) => !partnerContactNames.has(contact.organization_name.trim().toLowerCase())
+    ),
+  ];
   const hasVerifiedContact = contacts.some(
     (item) => item.verification_status === "verified" && item.phone_e164 !== null
   );
