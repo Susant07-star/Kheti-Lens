@@ -85,12 +85,7 @@ function isOfficialGovernmentUrl(value: unknown): value is string {
 }
 
 function isOfficialNepalGovernmentUrl(value: unknown): value is string {
-  if (!isHttpsUrl(value)) {
-    return false;
-  }
-
-  const hostname = new URL(value.trim()).hostname.toLowerCase();
-  return hostname === "gov.np" || hostname.endsWith(".gov.np");
+  return isOfficialGovernmentUrl(value);
 }
 
 export function transliterateDevanagariDigits(input: string): string {

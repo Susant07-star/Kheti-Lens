@@ -1,0 +1,100 @@
+# Developer handoff: current implementation and next work
+
+This document is the operational map for a developer or coding agent joining the current Kheti Lens work. Read it with the product/safety proposal and team ownership document before changing behavior. The proposal defines intended safety behavior; this handoff distinguishes implemented code from work that still needs acceptance.
+
+## Repository and change state
+
+- The current task branch is `susant/tavily-product-research`. The worktree contains uncommitted changes from the guided scan, product-label help, contact correction, Tavily product research, and soil-research integration. Preserve these edits when switching branches or integrating remote updates.
+- The fetched `origin/main` includes the `tavily-soil-research` merge. The task branch has not been fast-forwarded because the same client files contain local uncommitted work. Soil route/type files and the page hookup have been integrated into this worktree without replacing that work.
+- Nothing in this handoff means the local feature slices have been reviewed or accepted. Keep them on a task branch and review the complete diff before any commit.
+- The project is a Next.js App Router/TypeScript application. Server handlers are under `src/app/api`, client flow is mainly in `src/app/page.tsx` and `src/components`, server adapters are under `src/lib/server`, and shared contracts are in `src/types`.
+
+## Implemented behavior map
+
+### Area and local research
+
+| Capability | Code boundary | Current behavior and limits |
+|---|---|---|
+| Weather | `POST /api/research/weather`, `src/lib/server/open-meteo.ts` | Open-Meteo context for a confirmed area. Model weather is not a farm sensor reading. |
+| Nearby reports | `POST /api/research/nearby-reports`, `src/lib/server/nearby-reports.ts` | Uses the PostGIS aggregate RPC. A 5 km/14-day radius requires separately consented precise GPS; manual locations remain administrative-area queries. |
+| Seasonal alerts | `POST /api/research/alerts`, `src/lib/server/seasonal-alerts.ts` | Search-grounded server endpoint exists. The farmer-facing context panel still reports that seasonal alerts are not connected. |
+| Agriculture contacts | `POST /api/research/contacts`, `src/lib/server/agriculture-contacts.ts` | Search/verification for public agriculture offices. A phone action requires a number matched to its cited official source; never invent a contact. |
+| Soil lookup (current) | `POST /api/research/soil`, `src/lib/server/soil-research.ts` | Called after a non-visual-only area is confirmed. The browser sends only district/municipality/ward fields; exact GPS is excluded from the soil request. The Tavily query is locality text, not a spatial dataset. Returns an answer and up to five HTTPS sources. HTTPS alone does not verify source quality. The client records answer/excerpts and URLs in the evidence ledger as unverified research. This is not a field soil test, a reviewed soil card, or a fertilizer recommendation, and it is not injected into Live or final triage. |
+
+### Geographic data quality assessment (Nepal)
+
+| Data | What we can credibly use | Accuracy boundary / product decision |
+|---|---|---|
+| NARC/NSSRC Digital Soil Map | Nepal-specific coordinate API; 100 m gridded soil properties. NARC documents 23,273 samples across 56 districts/seven provinces and fields including pH, organic matter, nutrients, and texture. [Map metadata/use terms](https://soil.narc.gov.np/data) · [coordinate API](https://soil.narc.gov.np/soil/soilapidoc/) | Best next source for static soil context, subject to permission. The published portal does not provide clear per-property validation/accuracy values (the [pH page's accuracy field](https://soil.narc.gov.np/data/ph/) is blank). NARC warns farm values are predictions and says consult experts/test soil for decisions. NARC's portal says update every five years; FAO's listing says every two years. Metadata lists a December 2024 release, so confirm the current version/update date with NARC. The portal's listed terms say non-commercial and non-derivative; obtain written clarification before a commercial or transformed product integration. A 100 m pixel is not a 100 m soil sample and cannot establish the composition of one farmer's plot. Show “mapped estimate,” not a lab result. |
+| SoilGrids | Independent global cross-check at 250 m, with pixel-level uncertainty intervals and several depth bands. [ISRIC](https://isric.org/explore/soilgrids) | Useful as a secondary comparison, not a more local authority than NARC. Surface/depth definitions and model uncertainty must be shown; do not silently average disagreements between maps. |
+| Open-Meteo weather | Current code retrieves gridded model estimates, including precipitation and humidity/temperature where available. The provider also offers model soil-moisture at several depths and reference ET, which the app does not request today. [Model docs](https://open-meteo.com/en/docs) | The selected model and resolution vary by region. Any added soil-moisture/ET is modeled crop-water context, not farm station telemetry, irrigation supply, or water quality. Preserve model/source, retrieval/valid time, and location resolution; validate crop-water interpretations locally before advising. |
+| DHM hydrology/water quality | DHM lists hydrological stations, real-time flow/level pages, and a process to request station data. [DHM station/data portal](https://dhm.gov.np/pages/data) | Use only if a station is relevant to the confirmed area/catchment and its timestamp/status are visible. DHM says Nepal lacks a strong ambient-water-quality database, so do not claim broad local water-quality coverage. River level does not tell us the farmer's irrigation access or water safety. [DHM water-quality status](https://dhm.gov.np/hydrology/water-quality) |
+
+The current Tavily soil endpoint is **not** a high-quality geographic soil feed: it searches locality text and returns unverified web excerpts. Before coding a production NARC integration, clear its published non-commercial/non-derivative terms and resolve the conflicting update cadence (NARC says five years; FAO says two). The data page currently lists a December 2024 release. Then run a read-only API/coverage spike, use an approximate representative point by default, and request separate explicit consent before sending exact farm coordinates (existing precise-location consent is scoped to nearby reports). Expose dataset date, resolution, property units, and uncertainty/limitations. SoilGrids can serve as an explicitly separate cross-check. Open-Meteo model soil moisture/ET can be a later crop-water signal after local validation. Water-quality/irrigation access should remain out of scope until a farmer-relevant authoritative observation source and station coverage are established.
+
+The 2021 paper evaluating a disaggregated legacy 1:1,000,000 Nepal soil-class map reported 40.4% overall accuracy (51.2% when allowing a 3×3 neighborhood). That is a different soil map/product and classification task; do **not** apply those figures to NARC's newer nutrient rasters. It reinforces why resolution alone is not accuracy. [Study](https://www.sciencedirect.com/science/article/abs/pii/S0016706121001154).
+
+**Not implemented yet:** the final crop-triage API and PDF generation are not connected. The current result screen explicitly says the final triage backend is pending; the evidence packet is collected but the app must not imply it has issued a diagnosis or validated next-step plan.
+
+`TAVILY_API_KEY` is server-only. Soil and product calls use Tavily's bearer authorization header; the key must not appear in a request body, logs, browser code, or a `NEXT_PUBLIC_` variable. The environment template already contains the server-side placeholder.
+
+### Live camera and voice flow
+
+- The app defaults to Nepali. Live's system instruction asks for clear conversational Nepali, a respectful and patient Nepal farmer-facing manner, plain explanations of technical terms, and language switching only when the farmer clearly asks; English remains available from the language toggle.
+- `src/lib/server/live-token.ts` and `POST /api/live/token` issue short-lived constrained Live credentials; long-lived Gemini keys remain server-side.
+- `src/lib/client/live-voice-client.ts` owns the Live WebSocket, audio, transcripts, resumption, video frame transport, tool calls, and client-content synchronization.
+- `src/components/GuidedScanStep.tsx` owns camera preview, guided evidence/label capture, local blur and brightness gates, and scan controls. Crop frames are sent at no more than 1 FPS. Evidence capture keeps passing candidates only and is bounded at six frames per crop session.
+- End Scan stops the video track and releases the camera while keeping the microphone and the same Live session active. A farmer-triggered end sends a non-interrupting client-content sync so Live changes to voice-only Q&A.
+- `src/components/VoiceQaLedgerStep.tsx` and the page flow show the transcript/ledger for correction and review. Live visual observations are tentative; the blur/brightness gate is an image-quality filter, not disease recognition.
+
+### Product-label help
+
+- `src/lib/server/product-research.ts` and `POST /api/research/product` accept product/crop identifiers and optional active ingredient, formulation, and pest context. **Current implementation gap:** Tavily requests and accepted URLs are restricted to a short configured allowlist of Nepal government, CABI, and BioProtection Portal domains. Product research should be broadened beyond government sites; credible universities/extension services, peer-reviewed research, manufacturer documents, and other well-sourced references may be useful when their relevance and provenance are checked. Returned snippets are explicitly unverified; `web_dosage_and_phi` is always `null`.
+- Live tools in `src/app/page.tsx` enter product help, request label capture, request supporting research, calculate label mix, or resume crop triage. `src/components/GuidedScanStep.tsx` captures a high-resolution label still after local quality checks; product label images are not added to crop-evidence frames.
+- `src/lib/label-mix.ts` allows only a positive printed `ml` or `g` rate per liters and a positive farmer-stated water volume. It scales proportionally while preserving the same unit; it does not convert units or calculate area rates.
+- The product branch skips disease-triage submission and Summary PDF generation. It can return to crop inspection only by explicit workflow action and can reopen the camera without replacing the Live session.
+- **Important product-research gap:** The current prompt and route treat Tavily excerpts as unverified references; the route does not open cited pages or validate a dose, and it does not send the farmer-reported JTA/doctor rate into the search contract. The current calculator only scales a clear photographed per-water rate. This does not complete the requested research-assisted cross-check. Next, broaden search beyond the current allowlist, capture the farmer-reported adviser direction, review credible source pages for product/use/rate applicability, and reconcile the label, research, and reported advice. Government sources are not required for every research question, but source identity, date, evidence quality, geography, crop/use, formulation, and product match must be checked. Do not require a perfect web-title match merely to read/explain a visible label. Do not present an amount as confirmed when source evidence is a near-match, incomplete, or contradictory; explain the discrepancy and ask the farmer to confirm before mixing.
+
+## Current flow at a glance
+
+```mermaid
+flowchart TD
+    A[Confirm area] --> B[Start weather, reports, contacts, current Tavily soil search]
+    B --> C[Live voice and guided crop scan]
+    C --> D{Farmer asks about product/medicine?}
+    D -->|No| E[Hold-steady capture; quality gate; crop evidence ledger]
+    E --> F[End Scan: release camera, keep same Live voice session]
+    F --> G[Voice-only Q&A and farmer correction]
+    G --> H[Evidence packet ready; final triage API pending]
+    D -->|Yes| J[Capture and read product label]
+    J --> K[Optional server Tavily references; unverified]
+    K --> K2[Review credible source pages against label and reported JTA/doctor advice]
+    K2 --> L{Credible sources reconcile product/use/rate and reported adviser guidance?}
+    L -->|Yes| M[Optional same-unit rate scaling from printed rate + water volume]
+    L -->|No| N[Explain uncertainty; ask JTA/doctor to confirm before mixing]
+    M --> O[Product Q&A; no crop triage or PDF]
+    N --> O
+    O -->|Farmer chooses crop help| C
+    O -->|Done| P[End product help]
+```
+
+## Remaining work and acceptance gates
+
+1. **Integrate against current remote main.** Once the local changes are reviewed/preserved, update the branch base to current `origin/main` so the merged soil feature is represented by Git history rather than only by local files. Resolve overlap in `src/app/page.tsx`, `src/types/context.ts`, and `.env.example` without discarding local product/Live changes.
+2. **Validate soil integration.** Exercise visual-only skip, manual area and confirmed GPS query (assert coordinates are not in Tavily query), timeout/provider errors, empty answer/results, out-of-order area changes, and evidence-ledger source links. Decide whether a farmer-facing soil panel is needed; do not present search text as measured field soil.
+3. **Gate the NARC data spike.** First resolve the portal's non-commercial/non-derivative terms and conflicting update guidance with NARC. Then confirm current API behavior, response units, version/release date, coverage and per-property accuracy metadata. Query with a representative point by default (separate purpose consent for precise GPS), label point precision, and keep predictions separate from lab results. Compare a few local examples with SoilGrids only as a cross-check; agreement does not prove field accuracy.
+4. **Connect or explicitly defer seasonal alerts.** The server route exists but `LocalContextPanel` is not wired to it. Do not claim this feature is live in the UI until a source/status display path is implemented and accepted.
+5. **Complete and validate research-assisted product help with an agriculture adviser and target phone.** Add the farmer-reported JTA/doctor advice to the research/review contract; inspect credible source pages rather than treating Tavily snippets as proof; test approximate product-name recognition, crop/use/formulation applicability, conflicting rates, Nepali/English label reading, glare/blur retries, missing water volume, supported `ml`/`g` calculations, and unavailable Tavily. Confirm no unverified amount or PHI leaks from search snippets and that the branch never submits crop triage or a PDF.
+6. **Review Live integration on both configured models.** Check tool-call argument validation, cancellation/stop acknowledgements, voice/video permissions, no-more-than-1-FPS frame cadence, same-session camera release/reopen, interruption behavior, resumption, and non-interrupting manual End Scan synchronization.
+7. **Implement final crop triage.** Add the server-side model call, runtime schema validation, safe unavailable/invalid states, and client wiring. The current result page is only an evidence-packet summary; do not claim final diagnosis, referral branching, or validated guidance exists yet.
+8. **Implement the Summary PDF after triage is validated.** The current codebase has no PDF generation. Generate only from the validated triage object and source-labeled context, then review privacy and content.
+9. **Run the agreed project checks before a commit.** The required checks are `npm test`, `npm run lint`, and `npm run typecheck`. Record actual results; do not infer success from prior branches or skip failures.
+
+## Safety and data boundaries
+
+- No fake contacts, local conditions, soil facts, pesticide rates, PHIs, citations, or model success responses.
+- Soil and product web research are references. Product-search excerpts are unverified, and soil search results are not soil measurements.
+- Do not send exact GPS to Tavily. Nearby-report radius semantics remain separate and consent-controlled.
+- Keep `GEMINI_API_KEYS` and `SUPABASE_SERVICE_ROLE_KEY` out of client bundles. Keep `TAVILY_API_KEY` server-only.
+- Crop evidence is temporary by default. Label stills support product reading and are not silently reclassified as crop-disease evidence.
+- Product help should be accessible to a farmer who cannot read the packet: invite a camera view and speak the visible directions. Ask a clarifying spoken question only when needed to interpret the label; never require the farmer to transcribe it.

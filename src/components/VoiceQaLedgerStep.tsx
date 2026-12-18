@@ -36,6 +36,7 @@ interface VoiceQaLedgerStepProps {
   ledger: EvidenceLedgerEntry[];
   transcript: TranscriptTurn[];
   farmerNotes: string;
+  productHelpMode: boolean;
   isSubmittingTriage: boolean;
   triageError: string | null;
   onStartLiveVoice: () => void;
@@ -49,6 +50,7 @@ interface VoiceQaLedgerStepProps {
   onDeleteFrame: (frameId: string) => void;
   onCancelCase: () => void;
   onRunFinalTriage: () => Promise<void>;
+  onOpenProductLabelCamera: () => void;
 }
 
 const SYMPTOM_CHIPS = [
@@ -69,6 +71,7 @@ export function VoiceQaLedgerStep({
   ledger,
   transcript,
   farmerNotes,
+  productHelpMode,
   isSubmittingTriage,
   triageError,
   onStartLiveVoice,
@@ -82,6 +85,7 @@ export function VoiceQaLedgerStep({
   onDeleteFrame,
   onCancelCase,
   onRunFinalTriage,
+  onOpenProductLabelCamera,
 }: VoiceQaLedgerStepProps) {
   const copy = t(language);
   const [selectedChips, setSelectedChips] = useState<string[]>([]);
@@ -270,7 +274,7 @@ export function VoiceQaLedgerStep({
       )}
 
       {/* Quick Tap Symptom Chips + Short Note */}
-      <section className="rounded-3xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80 sm:p-5">
+      {!productHelpMode && <section className="rounded-3xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80 sm:p-5">
         <div className="text-xs font-extrabold uppercase tracking-wide text-stone-400">
           {language === "ne" ? "तपाईंले के देख्नुभयो?" : "What did you notice?"}
         </div>
@@ -308,7 +312,7 @@ export function VoiceQaLedgerStep({
           }
           className="mt-3.5 h-11 w-full rounded-xl border border-stone-200 bg-stone-50 px-3.5 text-xs font-medium text-stone-900 focus:border-[#0F3D2E] focus:bg-white focus:outline-none"
         />
-      </section>
+      </section>}
 
       {/* Captured Photos Strip */}
       <section className="flex items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 shadow-xs ring-1 ring-stone-200/80">
@@ -450,7 +454,7 @@ export function VoiceQaLedgerStep({
         )}
       </div>
 
-      {triageError && (
+      {!productHelpMode && triageError && (
         <div
           role="alert"
           className="rounded-2xl bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 ring-1 ring-amber-200"
@@ -459,25 +463,46 @@ export function VoiceQaLedgerStep({
         </div>
       )}
 
-      {/* Primary Triage CTA */}
-      <button
-        type="button"
-        disabled={isSubmittingTriage}
-        onClick={() => void onRunFinalTriage()}
-        className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#0F3D2E] text-base font-extrabold text-white shadow-lg shadow-[#0F3D2E]/20 transition active:scale-99 hover:bg-[#175943] disabled:opacity-50"
-      >
-        {isSubmittingTriage ? (
-          <>
-            <Loader2 className="h-5 w-5 animate-spin" />
-            {copy.analyzing}
-          </>
-        ) : (
-          <>
-            <Sparkles className="h-5 w-5" />
-            {copy.runTriage}
-          </>
-        )}
-      </button>
+      {productHelpMode ? (
+        <section className="space-y-3 rounded-3xl bg-amber-50 p-4 ring-1 ring-amber-200">
+          <div>
+            <h3 className="text-sm font-extrabold text-amber-950">
+              {language === "ne" ? "विषादीको लेबल सहायता" : "Product label help"}
+            </h3>
+            <p className="mt-1 text-xs leading-5 text-amber-900">
+              {language === "ne"
+                ? "लेबलको अर्को भाग देखाउन क्यामेरा खोल्नुहोस्। Live आवाज सत्र जारी रहनेछ।"
+                : "Open the camera to show another part of the label. Your Live voice session will continue."}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenProductLabelCamera}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#0F3D2E] px-4 text-sm font-extrabold text-white"
+          >
+            {language === "ne" ? "लेबल क्यामेरामा देखाउनुहोस्" : "Show label to camera"}
+          </button>
+        </section>
+      ) : (
+        <button
+          type="button"
+          disabled={isSubmittingTriage}
+          onClick={() => void onRunFinalTriage()}
+          className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#0F3D2E] text-base font-extrabold text-white shadow-lg shadow-[#0F3D2E]/20 transition active:scale-99 hover:bg-[#175943] disabled:opacity-50"
+        >
+          {isSubmittingTriage ? (
+            <>
+              <Loader2 className="h-5 w-5 animate-spin" />
+              {copy.analyzing}
+            </>
+          ) : (
+            <>
+              <Sparkles className="h-5 w-5" />
+              {copy.runTriage}
+            </>
+          )}
+        </button>
+      )}
     </div>
   );
 }

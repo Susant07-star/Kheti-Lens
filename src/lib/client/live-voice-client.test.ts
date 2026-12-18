@@ -71,6 +71,27 @@ function buildSampleTokenResponse(
       model: "models/gemini-4-live",
       generationConfig: { responseModalities: ["AUDIO"] },
       systemInstruction: { parts: [{ text: "Test voice instruction" }] },
+      tools: [
+        {
+          functionDeclarations: [
+            {
+              name: "capture_evidence_frame",
+              description: "Capture a quality-checked frame.",
+              behavior: "NON_BLOCKING",
+              parameters: {
+                type: "OBJECT",
+                properties: {
+                  plant_part_id: {
+                    type: "STRING",
+                    description: "Plant part.",
+                  },
+                },
+                required: ["plant_part_id"],
+              },
+            },
+          ],
+        },
+      ],
       inputAudioTranscription: {},
       outputAudioTranscription: {},
       contextWindowCompression: { slidingWindow: {} },
@@ -191,13 +212,25 @@ describe("LiveVoiceSessionClient", () => {
       },
     });
 
+    expect(
+      client.sendVideoFrame("data:image/jpeg;base64,ZmFrZS1qcGVn")
+    ).toBe(true);
+    expect(
+      client.sendVideoFrame("data:image/jpeg;base64,ZmFrZS1qcGVn")
+    ).toBe(false);
+    expect(ws.sentPayloads[3]).toEqual({
+      realtimeInput: {
+        video: { data: "ZmFrZS1qcGVn", mimeType: "image/jpeg" },
+      },
+    });
+
     // Muting sends Hybrid VAD audioStreamEnd and suppresses subsequent mic chunks.
     client.setMuted(true);
-    expect(ws.sentPayloads[3]).toEqual({
+    expect(ws.sentPayloads[4]).toEqual({
       realtimeInput: { audioStreamEnd: true },
     });
     micState.emit?.("ignoredWhileMuted==");
-    expect(ws.sentPayloads).toHaveLength(4);
+    expect(ws.sentPayloads).toHaveLength(5);
 
     // Multi-part server event containing audio + inputTranscription + outputTranscription.
     ws.simulateServerJson({
@@ -235,6 +268,70 @@ describe("LiveVoiceSessionClient", () => {
     expect(stopPlaybackCalls).toBe(1);
     expect(interruptedCount).toBe(1);
     expect(states).toContain("connected");
+  });
+
+  it("executes Live tool calls and returns a correlated tool response", async () => {
+    const fakeAudio: LiveVoiceAudioAdapter = {
+      startMicrophone: vi.fn(async () => undefined),
+      stopMicrophone: vi.fn(),
+      enqueueModelPcm24k: vi.fn(),
+      stopPlaybackQueue: vi.fn(),
+      dispose: vi.fn(),
+    };
+    const sockets: FakeWebSocket[] = [];
+    const client = new LiveVoiceSessionClient(
+      {
+        onToolCall: vi.fn(async (name, args) => ({
+          ok: true,
+          name,
+          plant_part_id: args.plant_part_id,
+        })),
+      },
+      {
+        fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(
+          new Response(JSON.stringify(buildSampleTokenResponse()), { status: 200 })
+        ),
+        createWebSocket: () => {
+          const socket = new FakeWebSocket();
+          sockets.push(socket);
+          return socket;
+        },
+        createAudioAdapter: () => fakeAudio,
+      }
+    );
+
+    await client.connect({ language: "en", crop: "Tomato" });
+    sockets[0].simulateOpen();
+    sockets[0].simulateServerJson({ setupComplete: {} });
+    sockets[0].simulateServerJson({
+      toolCall: {
+        functionCalls: [
+          {
+            id: "tool-call-1",
+            name: "capture_evidence_frame",
+            args: { plant_part_id: "leaf_upper" },
+          },
+        ],
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(sockets[0].sentPayloads.at(-1)).toEqual({
+      toolResponse: {
+        functionResponses: [
+          {
+            id: "tool-call-1",
+            name: "capture_evidence_frame",
+            response: {
+              ok: true,
+              name: "capture_evidence_frame",
+              plant_part_id: "leaf_upper",
+            },
+          },
+        ],
+      },
+    });
   });
 
   it("retains sessionResumptionUpdate handle and automatically reconnects when connection drops", async () => {
@@ -286,7 +383,7 @@ describe("LiveVoiceSessionClient", () => {
     // Verify opening greeting prompt is sent once on fresh connect.
     expect(sockets[0].sentPayloads[1]).toEqual({
       realtimeInput: {
-        text: "Greet the farmer warmly in one short sentence as Kheti Lens and ask what symptoms they are noticing on their tomato crop.",
+        text: "Greet the farmer warmly in one short sentence as Kheti Lens and ask what symptoms they are noticing on their crop.",
       },
     });
 

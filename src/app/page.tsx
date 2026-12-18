@@ -12,7 +12,7 @@ import { VoiceQaLedgerStep } from "@/components/VoiceQaLedgerStep";
 import { t } from "@/data/i18n";
 import { PILOT_CROP } from "@/data/pilot-crop";
 import { LiveVoiceSessionClient } from "@/lib/client/live-voice-client";
-import type { LiveConnectionState } from "@/types/live";
+import { calculateLabelMix, LabelMixValidationError } from "@/lib/label-mix";
 import {
   deleteOfflineCase,
   listOfflineCases,
@@ -27,6 +27,11 @@ import type {
   SoilResearchResult,
   WeatherContextData,
 } from "@/types/context";
+import type {
+  LiveConnectionState,
+  LiveToolCallHandler,
+  ProductLabelPanelId,
+} from "@/types/live";
 import {
   toBackendConfirmedArea,
   type CapturedEvidenceFrame,
@@ -49,7 +54,7 @@ const DEFAULT_CONSENT: ConsentState = {
 
 export default function KhetiLensApp() {
   const [hasMounted, setHasMounted] = useState(false);
-  const [language, setLanguage] = useState<Language>("en");
+  const [language, setLanguage] = useState<Language>("ne");
   const [stage, setStage] = useState<WorkflowStage>("AREA");
   const [isOnline, setIsOnline] = useState(true);
   const [backendHealthy, setBackendHealthy] = useState<boolean | null>(null);
@@ -78,7 +83,10 @@ export default function KhetiLensApp() {
   const [liveState, setLiveState] = useState<LiveConnectionState>("idle");
   const [liveModelUsed, setLiveModelUsed] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string | null>(null);
+  const [productHelpMode, setProductHelpMode] = useState(false);
   const liveClientRef = useRef<LiveVoiceSessionClient | null>(null);
+  const cameraToolHandlerRef = useRef<LiveToolCallHandler | null>(null);
+  const productLabelDirectionsCapturedRef = useRef(false);
   const activeTurnSpeakerRef = useRef<"farmer" | "assistant" | null>(null);
   const injectedWeatherKeyRef = useRef<string | null>(null);
   const soilResearchRequestIdRef = useRef(0);
@@ -465,6 +473,107 @@ export default function KhetiLensApp() {
         onTurnBoundary: () => {
           activeTurnSpeakerRef.current = null;
         },
+        onToolCall: async (name, args) => {
+          if (name === "enter_product_help") {
+            setProductHelpMode(true);
+            return {
+              ok: true,
+              product_help_mode: "active",
+              triage_pdf_submission: "disabled_for_this_request",
+              next_step: "Ask the farmer to show the product packet to the camera.",
+            };
+          }
+
+          if (name === "resume_crop_triage") {
+            setProductHelpMode(false);
+            productLabelDirectionsCapturedRef.current = false;
+            return { ok: true, product_help_mode: "closed", crop_triage: "active" };
+          }
+
+          if (name === "stop_camera_scan" && !cameraToolHandlerRef.current) {
+            return { ok: true, camera_active: false };
+          }
+
+          if (name === "research_product_label") {
+            const productName =
+              typeof args.product_name === "string" ? args.product_name.trim() : "";
+            const crop = typeof args.crop === "string" ? args.crop.trim() : "";
+            if (!productName || !crop) {
+              return {
+                ok: false,
+                error: "Read the product name from the label and confirm the crop before searching.",
+              };
+            }
+            try {
+              const response = await fetch("/api/research/product", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                cache: "no-store",
+                body: JSON.stringify({
+                  product_name: productName,
+                  crop,
+                  ...(typeof args.target_pest === "string" && args.target_pest.trim()
+                    ? { target_pest: args.target_pest.trim() }
+                    : {}),
+                  ...(typeof args.active_ingredient === "string" && args.active_ingredient.trim()
+                    ? { active_ingredient: args.active_ingredient.trim() }
+                    : {}),
+                  ...(typeof args.formulation === "string" && args.formulation.trim()
+                    ? { formulation: args.formulation.trim() }
+                    : {}),
+                }),
+              });
+              const result: unknown = await response.json();
+              return response.ok
+                ? { ok: true, research: result }
+                : { ok: false, error: "Product research service returned an error." };
+            } catch {
+              return {
+                ok: false,
+                error: "Product research is unavailable. Continue by reading the visible label; do not invent directions.",
+              };
+            }
+          }
+
+          if (name === "calculate_label_mix") {
+            if (!productLabelDirectionsCapturedRef.current) {
+              return {
+                ok: false,
+                error: "First capture the product directions panel with a passing local quality check.",
+              };
+            }
+            try {
+              return {
+                ok: true,
+                source: "farmer-shown product directions panel",
+                ...calculateLabelMix({
+                  labelRateAmount: args.label_rate_amount,
+                  labelRateUnit: args.label_rate_unit,
+                  labelRateBasisLiters: args.label_rate_basis_liters,
+                  sprayerWaterLiters: args.sprayer_water_liters,
+                }),
+              };
+            } catch (error) {
+              return {
+                ok: false,
+                error:
+                  error instanceof LabelMixValidationError
+                    ? error.message
+                    : "Could not calculate the label amount.",
+              };
+            }
+          }
+
+          return cameraToolHandlerRef.current
+            ? cameraToolHandlerRef.current(name, args)
+            : {
+                ok: false,
+                error:
+                  name === "capture_product_label"
+                    ? "The camera is off. Ask the farmer to tap Show label to camera, then capture the panel."
+                    : "Camera scan controls are unavailable.",
+              };
+        },
       });
     }
     return liveClientRef.current;
@@ -566,6 +675,38 @@ export default function KhetiLensApp() {
     });
   }, []);
 
+  const handleSendLiveVideoFrame = useCallback((jpegDataUrl: string) => {
+    return liveClientRef.current?.sendVideoFrame(jpegDataUrl) ?? false;
+  }, []);
+
+  const handleRegisterLiveToolHandler = useCallback(
+    (handler: LiveToolCallHandler | null) => {
+      cameraToolHandlerRef.current = handler;
+    },
+    []
+  );
+
+  const handleProductLabelPanelCaptured = useCallback(
+    (panel: ProductLabelPanelId) => {
+      productLabelDirectionsCapturedRef.current = panel === "directions";
+    },
+    []
+  );
+
+  const handleEndCameraScan = useCallback(() => {
+    liveClientRef.current?.injectNonInterruptingContext(
+      "Camera scan ended at the farmer's request. The camera is off. Continue the voice consultation without asking for camera frames unless the farmer starts a new scan."
+    );
+    setStage("QA_LEDGER");
+  }, []);
+
+  const handleOpenProductLabelCamera = useCallback(() => {
+    liveClientRef.current?.injectNonInterruptingContext(
+      "The farmer reopened the camera to show another panel of the product label. Continue in product-help mode and inspect the new frames; the voice session remains active."
+    );
+    setStage("SCAN");
+  }, []);
+
   const handleRunFinalTriage = async () => {
     setIsSubmittingTriage(true);
     setTriageError(null);
@@ -586,6 +727,8 @@ export default function KhetiLensApp() {
     setLedger([]);
     setTranscript([]);
     setFarmerNotes("");
+    setProductHelpMode(false);
+    productLabelDirectionsCapturedRef.current = false;
     setTriageError(null);
     setResultVisited(false);
     setStage("AREA");
@@ -718,6 +861,7 @@ export default function KhetiLensApp() {
         {stage === "SCAN" && (
           <GuidedScanStep
             language={language}
+            productHelpMode={productHelpMode}
             lowBandwidth={lowBandwidth}
             micMuted={micMuted}
             liveState={liveState}
@@ -734,9 +878,12 @@ export default function KhetiLensApp() {
             onToggleLowBandwidth={() => setLowBandwidth((b) => !b)}
             onToggleMute={handleToggleMute}
             onFrameCaptured={handleFrameCaptured}
+            onProductLabelPanelCaptured={handleProductLabelPanelCaptured}
+            onSendVideoFrame={handleSendLiveVideoFrame}
+            onRegisterLiveToolHandler={handleRegisterLiveToolHandler}
             onDeleteFrame={handleDeleteFrame}
             onStopVisualScan={() => {
-              setStage("QA_LEDGER");
+              handleEndCameraScan();
               if (
                 liveState === "idle" &&
                 consent.liveMediaAndFinalAiConsented
@@ -758,6 +905,7 @@ export default function KhetiLensApp() {
             ledger={ledger}
             transcript={transcript}
             farmerNotes={farmerNotes}
+            productHelpMode={productHelpMode}
             isSubmittingTriage={isSubmittingTriage}
             triageError={triageError}
             onStartLiveVoice={handleStartLiveVoice}
@@ -771,6 +919,7 @@ export default function KhetiLensApp() {
             onDeleteFrame={handleDeleteFrame}
             onCancelCase={handleResetCase}
             onRunFinalTriage={handleRunFinalTriage}
+            onOpenProductLabelCamera={handleOpenProductLabelCamera}
           />
         )}
 
