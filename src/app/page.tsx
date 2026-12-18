@@ -16,6 +16,7 @@ import { calculateLabelMix, LabelMixValidationError } from "@/lib/label-mix";
 import {
   deleteOfflineCase,
   listOfflineCases,
+  MAX_OFFLINE_CASE_PHOTOS,
   markOfflineCaseSubmitted,
   saveOfflineCase,
 } from "@/lib/offline-store";
@@ -970,7 +971,7 @@ function KhetiLensAppContent() {
 
   const handleSubmitPendingOfflineCase = async (item: OfflinePendingCase) => {
     const restoredFrames: CapturedEvidenceFrame[] = item.photos
-      .slice(0, 2)
+      .slice(0, MAX_OFFLINE_CASE_PHOTOS)
       .map((p, idx) => ({
         id: p.id,
         dataUrl: p.dataUrl,
@@ -1051,7 +1052,7 @@ function KhetiLensAppContent() {
       />
 
       {/* Mobile-First Centered App Container */}
-      <main className="mx-auto w-full max-w-lg flex-1 space-y-3.5 px-4 py-4 sm:max-w-2xl">
+      <main className="mx-auto w-full max-w-lg flex-1 space-y-3.5 px-4 py-4 sm:max-w-2xl lg:max-w-5xl lg:px-6 xl:max-w-6xl">
         {confirmedArea && stage !== "RESULT" && (
           <LocalContextPanel
             language={language}
