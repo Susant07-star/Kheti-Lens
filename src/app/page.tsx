@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AreaConsentStep } from "@/components/AreaConsentStep";
+import { AccountAccessGate } from "@/components/AccountAccessGate";
 import { AlertCenter } from "@/components/AlertCenter";
 import { GuidedScanStep } from "@/components/GuidedScanStep";
 import { LocalContextPanel } from "@/components/LocalContextPanel";
@@ -69,7 +70,7 @@ function summarizeSoilResearch(result: SoilResearchResult): string {
   return lines.join("\n").slice(0, 3_800);
 }
 
-export default function KhetiLensApp() {
+function KhetiLensAppContent() {
   const [hasMounted, setHasMounted] = useState(false);
   const [language, setLanguage] = useState<Language>("ne");
   const [stage, setStage] = useState<WorkflowStage>("AREA");
@@ -1202,5 +1203,13 @@ export default function KhetiLensApp() {
         onSubmitPendingCase={handleSubmitPendingOfflineCase}
       />
     </div>
+  );
+}
+
+export default function KhetiLensApp() {
+  return (
+    <AccountAccessGate>
+      <KhetiLensAppContent />
+    </AccountAccessGate>
   );
 }
