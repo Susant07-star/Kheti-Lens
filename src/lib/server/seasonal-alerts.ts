@@ -16,7 +16,6 @@ import type {
 } from "@/types/context";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
-const DEFAULT_PILOT_CROP = "Tomato";
 const MAX_CROP_NAME_LENGTH = 80;
 const MAX_ALERTS_RETURNED = 5;
 const GEMINI_API_BASE_URL =
@@ -91,7 +90,10 @@ export function parseSeasonalAlertsRequestPayload(payload: unknown): {
 
   const rawRecord = payload as Record<string, unknown>;
   if (rawRecord.crop === undefined || rawRecord.crop === null) {
-    return { area, crop: DEFAULT_PILOT_CROP };
+    throw new SeasonalAlertsValidationError(
+      "CROP_REQUIRED",
+      "Specify the farmer's crop before searching for seasonal alerts."
+    );
   }
 
   if (typeof rawRecord.crop !== "string") {
@@ -102,6 +104,12 @@ export function parseSeasonalAlertsRequestPayload(payload: unknown): {
   }
 
   const trimmedCrop = rawRecord.crop.trim();
+  if (!trimmedCrop) {
+    throw new SeasonalAlertsValidationError(
+      "CROP_REQUIRED",
+      "Specify the farmer's crop before searching for seasonal alerts."
+    );
+  }
   if (trimmedCrop.length > MAX_CROP_NAME_LENGTH) {
     throw new SeasonalAlertsValidationError(
       "CROP_NAME_TOO_LONG",
@@ -111,7 +119,7 @@ export function parseSeasonalAlertsRequestPayload(payload: unknown): {
 
   return {
     area,
-    crop: trimmedCrop.length > 0 ? trimmedCrop : DEFAULT_PILOT_CROP,
+    crop: trimmedCrop,
   };
 }
 
@@ -546,7 +554,7 @@ function buildUnavailableEnvelope(params: {
 
 export async function fetchSeasonalAlertsContext(
   area: ConfirmedArea,
-  crop: string = DEFAULT_PILOT_CROP,
+  crop: string,
   options: SeasonalAlertsFetchOptions = {}
 ): Promise<ContextEnvelope<SeasonalAlertsContextData>> {
   const now = options.now ?? (() => new Date());

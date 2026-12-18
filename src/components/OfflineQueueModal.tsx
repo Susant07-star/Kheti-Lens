@@ -12,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import { t } from "@/data/i18n";
-import { PILOT_CROP } from "@/data/pilot-crop";
 import { evaluateImageFile } from "@/lib/image-quality";
 import type {
   Language,
@@ -135,7 +134,7 @@ export function OfflineQueueModal({
     await onSaveOfflineCase({
       id: `OFF-${Date.now().toString(36).toUpperCase().slice(-5)}`,
       createdAt: new Date().toISOString(),
-      cropName: PILOT_CROP.nameEn,
+      cropName: "Not specified",
       areaLabel: area?.displayLabelEn || "Visual-only",
       district: area?.district || null,
       municipality: area?.municipality || null,

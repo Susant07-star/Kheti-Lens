@@ -19,7 +19,7 @@ This document is the operational map for a developer or coding agent joining the
 | Nearby reports | `POST /api/research/nearby-reports`, `src/lib/server/nearby-reports.ts` | Uses the PostGIS aggregate RPC. A 5 km/14-day radius requires separately consented precise GPS; manual locations remain administrative-area queries. |
 | Seasonal alerts | `POST /api/research/alerts`, `src/lib/server/seasonal-alerts.ts` | Search-grounded server endpoint exists. The farmer-facing context panel still reports that seasonal alerts are not connected. |
 | Agriculture contacts | `POST /api/research/contacts`, `src/lib/server/agriculture-contacts.ts` | Search/verification for public agriculture offices. A phone action requires a number matched to its cited official source; never invent a contact. |
-| Soil lookup (current) | `POST /api/research/soil`, `src/lib/server/soil-research.ts` | Called after a non-visual-only area is confirmed. The browser sends only district/municipality/ward fields; exact GPS is excluded from the soil request. The Tavily query is locality text, not a spatial dataset. Returns an answer and up to five HTTPS sources. HTTPS alone does not verify source quality. The client records answer/excerpts and URLs in the evidence ledger as unverified research. This is not a field soil test, a reviewed soil card, or a fertilizer recommendation, and it is not injected into Live or final triage. |
+| Soil lookup (current) | `POST /api/research/soil`, `src/lib/server/soil-research.ts` | Called after a non-visual-only area is confirmed. The browser sends only district/municipality/ward fields; exact GPS is excluded from the soil request. The Tavily query is locality text, not a spatial dataset. Returns an answer and up to five HTTPS sources. HTTPS alone does not verify source quality. The client records answer/excerpts and URLs in the evidence ledger as unverified research; the ledger is included in the bounded final triage request as labeled context. This is not a field soil test, a reviewed soil card, or a fertilizer recommendation. |
 
 ### Geographic data quality assessment (Nepal)
 
@@ -34,18 +34,27 @@ The current Tavily soil endpoint is **not** a high-quality geographic soil feed:
 
 The 2021 paper evaluating a disaggregated legacy 1:1,000,000 Nepal soil-class map reported 40.4% overall accuracy (51.2% when allowing a 3×3 neighborhood). That is a different soil map/product and classification task; do **not** apply those figures to NARC's newer nutrient rasters. It reinforces why resolution alone is not accuracy. [Study](https://www.sciencedirect.com/science/article/abs/pii/S0016706121001154).
 
-**Not implemented yet:** the final crop-triage API and PDF generation are not connected. The current result screen explicitly says the final triage backend is pending; the evidence packet is collected but the app must not imply it has issued a diagnosis or validated next-step plan.
+The Phase 7 final crop-triage API and result screen are connected locally on this branch. The production Gemini request still needs a live-credential smoke test and adviser review. Adviser-reviewed action playbooks/referral actions and PDF generation are not connected; the app must not imply a confirmed diagnosis or treatment plan.
 
 `TAVILY_API_KEY` is server-only. Soil and product calls use Tavily's bearer authorization header; the key must not appear in a request body, logs, browser code, or a `NEXT_PUBLIC_` variable. The environment template already contains the server-side placeholder.
 
 ### Live camera and voice flow
 
 - The app defaults to Nepali. Live's system instruction asks for clear conversational Nepali, a respectful and patient Nepal farmer-facing manner, plain explanations of technical terms, and language switching only when the farmer clearly asks; English remains available from the language toggle.
+- Crop is no longer defaulted to Tomato. The app starts Live without a crop value and asks the farmer which crop they are growing. The Live prompt avoids crop-specific advice/research until the farmer names it. Guided camera views are generic plant views. Offline notes use “Not specified” rather than inventing a crop.
 - `src/lib/server/live-token.ts` and `POST /api/live/token` issue short-lived constrained Live credentials; long-lived Gemini keys remain server-side.
 - `src/lib/client/live-voice-client.ts` owns the Live WebSocket, audio, transcripts, resumption, video frame transport, tool calls, and client-content synchronization.
 - `src/components/GuidedScanStep.tsx` owns camera preview, guided evidence/label capture, local blur and brightness gates, and scan controls. Crop frames are sent at no more than 1 FPS. Evidence capture keeps passing candidates only and is bounded at six frames per crop session.
 - End Scan stops the video track and releases the camera while keeping the microphone and the same Live session active. A farmer-triggered end sends a non-interrupting client-content sync so Live changes to voice-only Q&A.
 - `src/components/VoiceQaLedgerStep.tsx` and the page flow show the transcript/ledger for correction and review. Live visual observations are tentative; the blur/brightness gate is an image-quality filter, not disease recognition.
+- Phase 6 soil search sends only district/municipality/ward, adds source URLs and retrieval time to the evidence ledger, and labels the excerpts unverified. The corrected transcript, ledger, and only passing crop frames are sent to final review; product label stills are kept separate.
+
+### Phase 7 final structured triage
+
+- `POST /api/triage`, `src/lib/server/final-triage.ts`, and `src/types/triage.ts` implement the bounded multimodal request and four-state result contract. The request accepts up to six JPEG frames that passed the local quality gate, corrected transcript, notes, source-labeled ledger, and coarse area summary; exact GPS is excluded.
+- The server uses the configured triage model, requests JSON output, and validates the complete response and state/severity combinations before returning it. There is no automatic model or key retry: 429, provider failure, malformed JSON, or unsafe/inconsistent output returns an explicit error so the farmer can retry. A no-image request returns `NEED_CLEARER_IMAGE` without making a model claim.
+- Treatment amounts, chemical instructions, PHI, and monitoring schedules are not generated by Phase 7. The UI derives a conservative next-step message from the canonical state. Adviser-reviewed action playbooks/referral actions remain later work.
+- Verification completed locally: 65 tests, lint, typecheck, and production build passed. The external Gemini call has not been smoke-tested with a live credential.
 
 ### Product-label help
 
@@ -65,7 +74,7 @@ flowchart TD
     D -->|No| E[Hold-steady capture; quality gate; crop evidence ledger]
     E --> F[End Scan: release camera, keep same Live voice session]
     F --> G[Voice-only Q&A and farmer correction]
-    G --> H[Evidence packet ready; final triage API pending]
+    G --> H[POST bounded evidence packet for validated final triage]
     D -->|Yes| J[Capture and read product label]
     J --> K[Optional server Tavily references; unverified]
     K --> K2[Review credible source pages against label and reported JTA/doctor advice]
@@ -80,14 +89,15 @@ flowchart TD
 
 ## Remaining work and acceptance gates
 
-1. **Integrate against current remote main.** Once the local changes are reviewed/preserved, update the branch base to current `origin/main` so the merged soil feature is represented by Git history rather than only by local files. Resolve overlap in `src/app/page.tsx`, `src/types/context.ts`, and `.env.example` without discarding local product/Live changes.
-2. **Validate soil integration.** Exercise visual-only skip, manual area and confirmed GPS query (assert coordinates are not in Tavily query), timeout/provider errors, empty answer/results, out-of-order area changes, and evidence-ledger source links. Decide whether a farmer-facing soil panel is needed; do not present search text as measured field soil.
+1. **Field-check the crop-confirmation and Phase 7 flow.** On a target phone, confirm the Live greeting asks which crop, verifies the farmer's answer, and does not inject a tomato default. Run farmer scenarios for healthy, unclear/non-plant, possible issue, urgent, no crop answer, invalid model output, and provider unavailability with the configured model.
+2. **Review Phase 7 model behavior with an agriculture adviser.** The mocked contract tests pass, but the production Gemini call has not been smoke-tested with a live credential. Check crop extraction, image interpretation, language consistency, cautious state selection, and that no treatment amount or unsupported instruction is returned.
+3. **Validate soil integration.** Exercise visual-only skip, manual area (assert coordinates are not in the Tavily request), timeout/provider errors, empty answer/results, out-of-order area changes, and source links in the evidence ledger. Do not present search text as measured field soil.
 3. **Gate the NARC data spike.** First resolve the portal's non-commercial/non-derivative terms and conflicting update guidance with NARC. Then confirm current API behavior, response units, version/release date, coverage and per-property accuracy metadata. Query with a representative point by default (separate purpose consent for precise GPS), label point precision, and keep predictions separate from lab results. Compare a few local examples with SoilGrids only as a cross-check; agreement does not prove field accuracy.
 4. **Connect or explicitly defer seasonal alerts.** The server route exists but `LocalContextPanel` is not wired to it. Do not claim this feature is live in the UI until a source/status display path is implemented and accepted.
 5. **Complete and validate research-assisted product help with an agriculture adviser and target phone.** Add the farmer-reported JTA/doctor advice to the research/review contract; inspect credible source pages rather than treating Tavily snippets as proof; test approximate product-name recognition, crop/use/formulation applicability, conflicting rates, Nepali/English label reading, glare/blur retries, missing water volume, supported `ml`/`g` calculations, and unavailable Tavily. Confirm no unverified amount or PHI leaks from search snippets and that the branch never submits crop triage or a PDF.
 6. **Review Live integration on both configured models.** Check tool-call argument validation, cancellation/stop acknowledgements, voice/video permissions, no-more-than-1-FPS frame cadence, same-session camera release/reopen, interruption behavior, resumption, and non-interrupting manual End Scan synchronization.
-7. **Implement final crop triage.** Add the server-side model call, runtime schema validation, safe unavailable/invalid states, and client wiring. The current result page is only an evidence-packet summary; do not claim final diagnosis, referral branching, or validated guidance exists yet.
-8. **Implement the Summary PDF after triage is validated.** The current codebase has no PDF generation. Generate only from the validated triage object and source-labeled context, then review privacy and content.
+7. **Complete Phase 8 reviewed guidance and human referral.** Add only adviser-reviewed immediate actions, verified referral details, and farmer-triggered contact intents; do not add chemical advice from model output.
+8. **Implement the Summary PDF after review.** The current codebase has no PDF generation. Generate only from the validated triage object and source-labeled context, then review privacy and content.
 9. **Run the agreed project checks before a commit.** The required checks are `npm test`, `npm run lint`, and `npm run typecheck`. Record actual results; do not infer success from prior branches or skip failures.
 
 ## Safety and data boundaries

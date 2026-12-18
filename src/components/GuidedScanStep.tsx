@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { t } from "@/data/i18n";
-import { PILOT_CROP } from "@/data/pilot-crop";
+import { GUIDED_PLANT_VIEWS } from "@/data/guided-plant-views";
 import {
   evaluateImageFile,
   grabVideoFrameCanvas,
@@ -82,7 +82,7 @@ export function GuidedScanStep({
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [selectedGuideId, setSelectedGuideId] = useState<string>(
-    PILOT_CROP.guidedViews[0].id
+    GUIDED_PLANT_VIEWS[0].id
   );
   const [captureProgress, setCaptureProgress] = useState<number | null>(null);
   const [selectedLabelPanel, setSelectedLabelPanel] =
@@ -92,8 +92,8 @@ export function GuidedScanStep({
   );
 
   const activeGuide =
-    PILOT_CROP.guidedViews.find((g) => g.id === selectedGuideId) ||
-    PILOT_CROP.guidedViews[0];
+    GUIDED_PLANT_VIEWS.find((g) => g.id === selectedGuideId) ||
+    GUIDED_PLANT_VIEWS[0];
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -209,7 +209,7 @@ export function GuidedScanStep({
       ) {
         return { ok: false, error: "Requested plant view is invalid." };
       }
-      const guide = PILOT_CROP.guidedViews.find(
+      const guide = GUIDED_PLANT_VIEWS.find(
         (view) => view.id === requestedPart
       );
       if (!cameraActive || !videoRef.current || !guide || captureProgress !== null) {
@@ -728,7 +728,7 @@ export function GuidedScanStep({
 
       {/* Clean Horizontal Angle Chips */}
       {!productHelpMode && <div className="flex gap-2 overflow-x-auto pb-1">
-        {PILOT_CROP.guidedViews.map((view) => {
+        {GUIDED_PLANT_VIEWS.map((view) => {
           const captured = evidenceFrames.some(
             (f) => f.requestedPart === view.id
           );

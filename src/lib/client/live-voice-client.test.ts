@@ -383,7 +383,7 @@ describe("LiveVoiceSessionClient", () => {
     // Verify opening greeting prompt is sent once on fresh connect.
     expect(sockets[0].sentPayloads[1]).toEqual({
       realtimeInput: {
-        text: "Greet the farmer warmly in one short sentence as Kheti Lens and ask what symptoms they are noticing on their crop.",
+        text: "Greet the farmer warmly as Kheti Lens and first ask which crop they are growing. Do not assume tomato or any other crop.",
       },
     });
 

@@ -15,7 +15,6 @@ import {
 const DEFAULT_TIMEOUT_MS = 8_000;
 const SESSION_EXPIRE_MINUTES = 30;
 const NEW_SESSION_EXPIRE_MINUTES = 2;
-const DEFAULT_CROP_NAME = "Tomato";
 const MAX_FIELD_LENGTH = 160;
 const MAX_RESUMPTION_HANDLE_LENGTH = 2_048;
 
@@ -86,14 +85,14 @@ function parseOptionalBoundedString(
 
 export function parseLiveTokenRequestPayload(
   rawPayload: unknown
-): Required<Pick<LiveTokenRequestPayload, "language" | "crop">> & {
+): Required<Pick<LiveTokenRequestPayload, "language">> & {
+  crop?: string;
   area_label?: string;
   resumption_handle?: string;
 } {
   if (rawPayload === undefined || rawPayload === null) {
     return {
       language: "en",
-      crop: DEFAULT_CROP_NAME,
     };
   }
 
@@ -115,9 +114,11 @@ export function parseLiveTokenRequestPayload(
     language = rawPayload.language;
   }
 
-  const crop =
-    parseOptionalBoundedString(rawPayload.crop, "crop", MAX_FIELD_LENGTH) ??
-    DEFAULT_CROP_NAME;
+  const crop = parseOptionalBoundedString(
+    rawPayload.crop,
+    "crop",
+    MAX_FIELD_LENGTH
+  );
   const areaLabel = parseOptionalBoundedString(
     rawPayload.area_label,
     "area_label",
@@ -131,7 +132,7 @@ export function parseLiveTokenRequestPayload(
 
   return {
     language,
-    crop,
+    ...(crop ? { crop } : {}),
     area_label: areaLabel,
     resumption_handle: resumptionHandle,
   };
@@ -139,7 +140,7 @@ export function parseLiveTokenRequestPayload(
 
 export function buildVoiceConsultationSystemInstruction(params: {
   language: LiveSessionLanguage;
-  crop: string;
+  crop?: string;
   areaLabel?: string;
 }): string {
   const preferredLangNote =
@@ -150,12 +151,15 @@ export function buildVoiceConsultationSystemInstruction(params: {
   const localityNote = params.areaLabel
     ? `Confirmed growing area (coarse locality): ${params.areaLabel}. Do not invent localized outbreaks unless explicit [LOCAL CONTEXT] facts are injected.`
     : "No growing area is confirmed (visual/voice-only mode). Make zero localized weather or outbreak claims.";
+  const cropNote = params.crop?.trim()
+    ? `Farmer-provided crop: ${params.crop.trim()}. Treat this as farmer-reported context, not independently verified.`
+    : "The crop is not confirmed. Begin by asking which crop the farmer is growing. Do not assume tomato or use a pilot/example crop as fact. Until the farmer answers, ask only general observation questions; avoid crop-specific diagnoses, treatment advice, or research. After they answer, use that crop consistently and confirm it if unclear.";
 
   return [
     "You are Kheti Lens, a cautious Nepali-English agricultural crop triage voice assistant.",
     preferredLangNote,
     "Personality and local communication: Be a warm, respectful, patient, practical field companion for farmers in Nepal. Use conversational standard Nepali and address the farmer as तपाईं. Use दाइ/दिदी only if the farmer uses that form first. Avoid caricature, stereotypes, overly formal wording, and long explanations. Never pretend to be a human farmer, local JTA, or to have visited the farm. Keep local knowledge grounded in the confirmed area and supplied sources.",
-    `Pilot crop under discussion: ${params.crop}.`,
+    cropNote,
     localityNote,
     "Safety and conversation rules:",
     "1. Keep each spoken turn concise (1-3 short sentences) and ask one clear symptom or crop-history question at a time (e.g., affected plant part, when symptoms started, how many plants are affected, recent moisture/dew, or prior sprays). Speak slowly and clearly; explain unfamiliar farming or safety terms in everyday Nepali, and say amounts and units distinctly without changing them.",
@@ -173,7 +177,7 @@ export function buildVoiceConsultationSystemInstruction(params: {
 export function buildLiveBidiSetup(params: {
   model: GeminiLiveModelId;
   language: LiveSessionLanguage;
-  crop: string;
+  crop?: string;
   areaLabel?: string;
   resumptionHandle?: string;
 }): LiveBidiSetupPayload {

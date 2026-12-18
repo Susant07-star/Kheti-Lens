@@ -300,7 +300,7 @@ describe("POST /api/research/alerts", () => {
     expect(await badCrop.json()).toMatchObject({ code: "INVALID_CROP_FIELD" });
   });
 
-  it("returns 200 with normalized seasonal alerts envelope and no-store header", async () => {
+  it("requires the farmer's crop instead of silently searching for a pilot crop", async () => {
     vi.stubEnv("GEMINI_API_KEYS", "test-key-1");
     vi.stubEnv("GEMINI_TRIAGE_PRIMARY_MODEL", "gemini-4-hydrogen");
 
@@ -326,12 +326,32 @@ describe("POST /api/research/alerts", () => {
       })
     );
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(400);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const payload = await response.json();
-    expect(payload.status).toBe("available");
-    expect(payload.data.model_used).toBe("gemini-2.5-flash");
-    expect(payload.data.alerts).toHaveLength(2);
-    expect(payload.data.alerts[0].grounding_status).toBe("grounded");
+    expect(payload.code).toBe("CROP_REQUIRED");
+
+    const validResponse = await POST(
+      new Request("http://localhost/api/research/alerts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          area: {
+            mode: "manual_locality",
+            district: "Chitwan",
+            municipality: "Bharatpur",
+            confirmed_at: "2026-12-17T12:10:00.000Z",
+          },
+          crop: "Potato",
+        }),
+      })
+    );
+    expect(validResponse.status).toBe(200);
+    expect(validResponse.headers.get("Cache-Control")).toBe("no-store");
+    const validPayload = await validResponse.json();
+    expect(validPayload.status).toBe("available");
+    expect(validPayload.data.model_used).toBe("gemini-2.5-flash");
+    expect(validPayload.data.alerts).toHaveLength(2);
+    expect(validPayload.data.alerts[0].grounding_status).toBe("grounded");
   });
 });
