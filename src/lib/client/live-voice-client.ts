@@ -88,6 +88,9 @@ export interface LiveVoiceConnectParams {
   areaLabel?: string;
   initialMuted?: boolean;
   greetOnConnect?: boolean;
+  greetingText?: string;
+  tokenEndpoint?: string;
+  authorizationToken?: string;
 }
 
 export interface WebSocketLike {
@@ -651,10 +654,13 @@ export class LiveVoiceSessionClient {
 
     let tokenPayload: LiveTokenResponsePayload;
     try {
-      const response = await this.fetchImpl("/api/live/token", {
+      const response = await this.fetchImpl(this.lastConnectParams.tokenEndpoint ?? "/api/live/token", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          ...(this.lastConnectParams.authorizationToken
+            ? { Authorization: `Bearer ${this.lastConnectParams.authorizationToken}` }
+            : {}),
         },
         body: JSON.stringify({
           language: this.lastConnectParams.language,
@@ -797,7 +803,7 @@ export class LiveVoiceSessionClient {
         !this.hasSentGreetingForCurrentRun
       ) {
         this.hasSentGreetingForCurrentRun = true;
-        const greetingPrompt =
+        const greetingPrompt = this.lastConnectParams.greetingText ??
           "प्राकृतिक र आत्मीय नेपालीमा छोटो अभिवादन गर्नुहोस्, आफूलाई खेती लेन्स भनेर चिनाउनुहोस्, र पहिले किसानलाई कुन बाली लगाउनुभएको छ भनेर सोध्नुहोस्। गोलभेडा वा अरू कुनै बाली हो भनेर अनुमान नगर्नुहोस्। किसानले अंग्रेजीमा बोल्नुभएमा त्यसपछि अंग्रेजीमै जवाफ दिनुहोस्।";
         this.sendJson({
           realtimeInput: {
