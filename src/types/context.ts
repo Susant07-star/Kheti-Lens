@@ -131,15 +131,18 @@ export interface AgricultureContactItem {
   service_area: string | null;
   phone_display: string | null;
   phone_e164: string | null;
-  source_url: string;
+  source_url: string | null;
   source_title: string;
   retrieved_at: string;
   verification_status: "verified" | "unverified";
+  is_demo_listing?: boolean;
+  website_url?: string | null;
   office_location?: VerifiedOfficeLocation;
 }
 
 export interface AgricultureContactsContextData {
   research_provider: string;
+  listing_mode?: "official_search" | "demo_partner_directory";
   contacts: AgricultureContactItem[];
   generic_referral_note: string;
 }

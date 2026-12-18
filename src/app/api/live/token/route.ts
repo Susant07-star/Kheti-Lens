@@ -26,6 +26,16 @@ export async function POST(request: Request) {
     }
   }
 
+  if (
+    typeof rawPayload === "object" && rawPayload !== null &&
+    "mode" in rawPayload && (rawPayload as { mode?: unknown }).mode === "adviser_scribe"
+  ) {
+    return NextResponse.json(
+      { code: "USE_CASE_SCRIBE_ROUTE", error: "Adviser scribe sessions require case authorization." },
+      { status: 400, headers: NO_STORE_HEADERS }
+    );
+  }
+
   try {
     const tokenPayload = await provisionLiveEphemeralToken(
       rawPayload as Record<string, unknown>

@@ -68,6 +68,8 @@ export type LiveToolCallHandler = (
 
 export interface LiveTokenRequestPayload {
   language?: LiveSessionLanguage;
+  mode?: "adviser_scribe";
+  scribe_context?: string;
   crop?: string;
   area_label?: string;
   resumption_handle?: string;

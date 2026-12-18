@@ -10,6 +10,7 @@ import type {
   GeographicResolution,
   VerifiedOfficeLocation,
 } from "@/types/context";
+import { getSupabaseServerConfig } from "@/lib/server/env";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const SOURCE_VERIFY_TIMEOUT_MS = 4_000;
@@ -19,6 +20,19 @@ const MAX_TAVILY_SEARCH_RESULTS = 8;
 const MAX_TAVILY_FALLBACK_RESULTS = 12;
 const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
+const DEMO_DIRECTORY_SOURCE = "Kheti Lens demo partner directory";
+
+type DemoPartnerDirectoryRow = {
+  display_name: string;
+  organization_type: string;
+  district: string;
+  municipality: string;
+  service_area: string | null;
+  phone_display: string | null;
+  website_url: string | null;
+  latitude: number | null;
+  longitude: number | null;
+};
 
 export const AGRICULTURE_CONTACTS_SOURCE =
   "Tavily Search + Official Nepal Government Source Verification (Krishi Gyan Kendra / Municipal Krishi Shakha)";
@@ -670,6 +684,125 @@ async function normalizeTavilyContacts(params: {
   return results;
 }
 
+async function fetchDemoPartnerDirectory(params: {
+  district: string;
+  municipality: string;
+  retrievedAt: string;
+  fetchImpl: typeof fetch;
+  env: Record<string, string | undefined>;
+}): Promise<ContextEnvelope<AgricultureContactsContextData>> {
+  const config = getSupabaseServerConfig(params.env);
+  if (!config?.serviceRoleKey) {
+    return {
+      source: DEMO_DIRECTORY_SOURCE,
+      retrieved_at: params.retrievedAt,
+      valid_time: params.retrievedAt,
+      geographic_resolution: "district",
+      status: "unavailable",
+      data: null,
+      error_message: "Demo partner directory is unavailable. Configure the server-only Supabase service role key.",
+    };
+  }
+
+  const query = new URLSearchParams({
+    select: "display_name,organization_type,district,municipality,service_area,phone_display,website_url,latitude,longitude",
+    is_active: "eq.true",
+    is_demo: "eq.true",
+    district: `ilike.${params.district}`,
+    order: "display_name.asc",
+    limit: "30",
+  });
+
+  let rows: DemoPartnerDirectoryRow[];
+  try {
+    const response = await params.fetchImpl(`${config.url}/rest/v1/partner_organizations?${query}`, {
+      headers: {
+        apikey: config.serviceRoleKey,
+        Authorization: `Bearer ${config.serviceRoleKey}`,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      return {
+        source: DEMO_DIRECTORY_SOURCE,
+        retrieved_at: params.retrievedAt,
+        valid_time: params.retrievedAt,
+        geographic_resolution: "district",
+        status: "unavailable",
+        data: null,
+        error_message: `Demo partner directory returned HTTP ${response.status}. Apply the demo partner SQL migration and retry.`,
+      };
+    }
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) throw new Error("Invalid demo directory response.");
+    rows = payload as DemoPartnerDirectoryRow[];
+  } catch {
+    return {
+      source: DEMO_DIRECTORY_SOURCE,
+      retrieved_at: params.retrievedAt,
+      valid_time: params.retrievedAt,
+      geographic_resolution: "district",
+      status: "unavailable",
+      data: null,
+      error_message: "Demo partner directory could not be reached.",
+    };
+  }
+
+  const contacts: AgricultureContactItem[] = rows
+    .filter((row) =>
+      row.latitude !== null &&
+      row.longitude !== null &&
+      Number.isFinite(row.latitude) &&
+      Number.isFinite(row.longitude) &&
+      isWithinNepalBounds(Number(row.latitude), Number(row.longitude))
+    )
+    .map((row) => {
+      const latitude = Number(row.latitude);
+      const longitude = Number(row.longitude);
+      const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${latitude}%2C${longitude}`;
+      return {
+        organization_name: row.display_name,
+        person_or_office_name: row.display_name,
+        role: "Kheti Lens demo partner",
+        service_area: row.service_area?.trim() || `${row.municipality}, ${row.district}`,
+        phone_display: row.phone_display?.trim() || null,
+        // Demo numbers are display-only. Never create a call or SMS action for them.
+        phone_e164: null,
+        source_url: null,
+        source_title: DEMO_DIRECTORY_SOURCE,
+        retrieved_at: params.retrievedAt,
+        verification_status: "unverified",
+        is_demo_listing: true,
+        website_url: row.website_url,
+        office_location: {
+          latitude,
+          longitude,
+          location_source: "Admin-entered demo pin",
+          address_label: `${row.display_name}, ${row.municipality}, ${row.district} (demo listing)`,
+          maps_url: mapsUrl,
+        },
+      };
+    });
+
+  return {
+    source: DEMO_DIRECTORY_SOURCE,
+    retrieved_at: params.retrievedAt,
+    valid_time: params.retrievedAt,
+    geographic_resolution: "district",
+    status: contacts.length > 0 ? "available" : "no_verified_contact",
+    data: {
+      research_provider: "Admin-entered Kheti Lens directory",
+      listing_mode: "demo_partner_directory",
+      contacts,
+      generic_referral_note: contacts.length > 0
+        ? "Demo listing only. This is not a real public agriculture office; case PDFs go to the assigned in-app demo adviser."
+        : `No demo partner is configured for ${params.municipality}, ${params.district}. Add one in Admin review with a map pin.`,
+    },
+  };
+}
+
 async function fetchOfficialSourceDetails(params: {
   result: TavilySearchResult;
   sourceUrl: string;
@@ -780,7 +913,18 @@ export async function fetchAgricultureContactsContext(
     });
   }
 
-  const tavilyApiKeys = getTavilyApiKeys(options.env ?? process.env);
+  const env = options.env ?? process.env;
+  if (env.NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE?.trim().toLowerCase() === "demo") {
+    return fetchDemoPartnerDirectory({
+      district: locality.district,
+      municipality: locality.municipality,
+      retrievedAt,
+      fetchImpl,
+      env,
+    });
+  }
+
+  const tavilyApiKeys = getTavilyApiKeys(env);
   if (tavilyApiKeys.length === 0) {
     return buildUnavailableEnvelope({
       retrievedAt,

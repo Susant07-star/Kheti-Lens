@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { provisionLiveEphemeralToken } from "@/lib/server/live-token";
+import { buildLiveBidiSetup, provisionLiveEphemeralToken } from "@/lib/server/live-token";
 import { POST } from "./route";
 
 afterEach(() => {
@@ -9,6 +9,19 @@ afterEach(() => {
 
 describe("provisionLiveEphemeralToken", () => {
   const fixedNow = () => new Date("2026-12-17T16:40:00.000Z");
+
+  it("builds a case scribe setup without farmer crop tools or approval capability", () => {
+    const setup = buildLiveBidiSetup({
+      model: "gemini-4-live",
+      language: "ne",
+      mode: "adviser_scribe",
+      scribeContext: "Farmer reported leaf spots.",
+    });
+    expect(setup.tools).toEqual([]);
+    expect(setup.systemInstruction.parts[0].text).toContain("must not diagnose");
+    expect(setup.systemInstruction.parts[0].text).toContain("Do not send, save, or approve anything");
+    expect(setup.systemInstruction.parts[0].text).toContain("Farmer reported leaf spots.");
+  });
 
   it("provisions a constrained v1beta ephemeral token without exposing server API keys and omits thinkingLevel", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
@@ -164,6 +177,16 @@ describe("provisionLiveEphemeralToken", () => {
 });
 
 describe("POST /api/live/token", () => {
+  it("rejects adviser scribe mode outside the case-authorized route", async () => {
+    const response = await POST(new Request("http://localhost/api/live/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "adviser_scribe", scribe_context: "arbitrary context" }),
+    }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "USE_CASE_SCRIBE_ROUTE" });
+  });
+
   it("returns 400 for invalid JSON or unsupported language, and 503 when server keys are missing", async () => {
     const badJson = await POST(
       new Request("http://localhost/api/live/token", {

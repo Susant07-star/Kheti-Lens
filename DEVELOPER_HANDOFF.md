@@ -4,8 +4,25 @@ This document is the operational map for a developer or coding agent joining the
 
 ## Repository and change state
 
-- The shared worktree is on `main` at `5ca8a43` (latest fetched `origin/main` at the time of this update). The current uncommitted diff adds PKCE email sign-in, admin role review, and the partner case loop. Review the full diff before accepting or committing.
-- The login-page change discussed by the team was not present on the fetched `origin/main` branch; the current email flow was implemented in this worktree with the user's authorization.
+### Adviser case desk and voice scribe
+
+- `src/components/PartnerCasePortal.tsx` now shows the assigned partner name and Kheti Lens logo, searchable case cards ordered by recent activity, a separate solved/closed history, per-case updates, and an inline private PDF preview with open/download actions.
+- `src/components/CaseVoiceScribe.tsx` streams a selected case conversation to Gemini Live. The case-bound token route requires an active adviser/organization profile and an active membership in the case's organization. The transcript is sent to the server draft route; the draft is editable and is not delivered until the adviser explicitly approves it.
+- `src/app/api/cases/[caseId]/live-token/route.ts` and `scribe-draft/route.ts` enforce signed-in adviser access and verify the case's assigned organization. Live context is limited to the selected farmer report and coarse area. The scribe cannot call tools or approve/send reports; its prompt prohibits it from making diagnoses or medication decisions.
+- `src/lib/server/sql/005_adviser_draft_editing.sql` allows an adviser to edit only their own report drafts and approve only their own drafts. Apply after `003_partner_case_loop.sql`; apply `004_demo_partner_directory.sql` between 003 and 005 when using demo partners.
+- Acceptance: sign in as an assigned adviser, find/search a farmer card, open its PDF, dictate and inspect the voice transcript, prepare and edit a draft, save it, verify the farmer cannot see it, then approve/send and confirm only that farmer sees the report and receives an in-app notification. Also verify farmer and unassigned adviser sessions cannot mint scribe tokens or create drafts.
+
+### Demo agriculture partner directory
+
+- `src/lib/server/sql/004_demo_partner_directory.sql` adds a separate demo flag, display-only phone, optional HTTPS website, and Nepal-bounded map coordinates to partner organizations. Apply it in Supabase SQL Editor **after** `003_partner_case_loop.sql`.
+- For the demo, set `NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE=demo` in `.env.local` and restart Next.js. In this mode, `/api/research/contacts` reads active demo records from Supabase and does not call Tavily for JTA/KGK listings. Live mode remains the default (`live`). Never create or imply an official/public office from demo data.
+- In Admin review, add the KGK demo listing with its chosen demo name, Chitwan district, the municipality where its demo map pin is placed, display-only demo phone, optional HTTPS website, and authorized map coordinates. The UI marks it as a demo. No contact values or coordinates are prefilled.
+- Register a separate adviser account using the sign-up flow. In Admin review, approve it and assign it to the demo organization. A farmer must consent to create a ticket and upload the PDF; the PDF is available to the assigned adviser in the in-app partner portal, not sent to a real public office or by email.
+- The farmer's confirmed GPS is used client-side to rank configured demo pins by straight-line distance. GPS is not sent to Tavily in this mode. With GPS unavailable, matching-area records are ranked by municipality/district rules; this is not road distance.
+- Verification/acceptance: apply migration 004 after 003; run the app with Supabase URL, anon key, and server-only service-role key; confirm the public contact card says DEMO and shows the correct map pin; confirm the directory is empty when no demo rows are configured; create/approve/assign a demo adviser; then share a test PDF with explicit consent and confirm it appears only in that adviser's portal.
+
+- The current feature branch is `feature/jta-case-desk`, based on fetched `origin/main` at `ec158d0`, with the prior mobile admin review improvement and demo partner directory included. Review the complete branch diff before accepting or merging.
+- Google sign-in, partner account review, and the case loop require Supabase configuration and remain subject to live role-based acceptance. Preserve user environment files and never commit `.env.local`.
 - Nothing in this handoff means the local feature slices have passed Supabase role-based acceptance. Preserve user environment files and never commit `.env.local`.
 - The project is a Next.js App Router/TypeScript application. Server handlers are under `src/app/api`, client flow is mainly in `src/app/page.tsx` and `src/components`, server adapters are under `src/lib/server`, and shared contracts are in `src/types`.
 
