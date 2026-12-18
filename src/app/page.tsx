@@ -10,7 +10,6 @@ import { StepStepper } from "@/components/StepStepper";
 import { TopBar } from "@/components/TopBar";
 import { TriageResultView } from "@/components/TriageResultView";
 import { VoiceQaLedgerStep } from "@/components/VoiceQaLedgerStep";
-import { t } from "@/data/i18n";
 import { LiveVoiceSessionClient } from "@/lib/client/live-voice-client";
 import { calculateLabelMix, LabelMixValidationError } from "@/lib/label-mix";
 import {
@@ -129,8 +128,6 @@ export default function KhetiLensApp() {
   const [pendingOfflineCases, setPendingOfflineCases] = useState<
     OfflinePendingCase[]
   >([]);
-
-  const copy = t(language);
 
   useEffect(() => {
     setHasMounted(true);
@@ -1192,10 +1189,6 @@ export default function KhetiLensApp() {
         onClose={() => setAlertCenterOpen(false)}
         onUnreadCount={setUnreadAlertCount}
       />
-
-      <footer className="py-3 text-center text-[11px] font-medium text-stone-400">
-        {copy.disclaimerShort}
-      </footer>
 
       <OfflineQueueModal
         open={offlineModalOpen}
