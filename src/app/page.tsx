@@ -1173,7 +1173,11 @@ export default function KhetiLensApp() {
             weatherEnvelope={weatherEnvelope}
             nearbyReportsEnvelope={nearbyReportsEnvelope}
             agricultureContactsEnvelope={agricultureContactsEnvelope}
+            agricultureContactsLoading={agricultureContactsLoading}
             pregeneratedPdfPromise={pregeneratedPdfPromise}
+            onRetryAgricultureContacts={() =>
+              void fetchAgricultureContactsForArea(confirmedArea)
+            }
             onRetakeScan={() => setStage("SCAN")}
             onStartNewCase={handleResetCase}
           />
