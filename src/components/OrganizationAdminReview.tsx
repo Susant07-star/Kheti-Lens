@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
 
+const DEMO_CONTACT_MODE = process.env.NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE === "demo";
+
 type PendingAccount = {
   user_id: string;
   email: string;
@@ -18,6 +20,7 @@ type PartnerOrg = {
   district: string;
   municipality: string;
   verified_source_url: string | null;
+  is_demo: boolean;
 };
 
 export function OrganizationAdminReview({
@@ -31,7 +34,7 @@ export function OrganizationAdminReview({
   const [notice, setNotice] = useState<string | null>(null);
   const [noticeKind, setNoticeKind] = useState<"error" | "success">("success");
   const [partnerDirectoryOpen, setPartnerDirectoryOpen] = useState(false);
-  const [orgForm, setOrgForm] = useState({ display_name: "", organization_type: "krishi_gyan_kendra", district: "", municipality: "", verified_source_url: "" });
+  const [orgForm, setOrgForm] = useState({ display_name: "", organization_type: "krishi_gyan_kendra", district: "", municipality: "", verified_source_url: "", phone_display: "", website_url: "", latitude: "", longitude: "" });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,7 +42,7 @@ export function OrganizationAdminReview({
     const client = getSupabaseBrowserClient();
     const [accountsResult, orgsResult] = await Promise.all([
       client.from("account_profiles").select("user_id, email, display_name, account_type, requested_organization, created_at").eq("access_status", "pending_review").order("created_at", { ascending: true }),
-      client.from("partner_organizations").select("id, display_name, organization_type, district, municipality, verified_source_url").eq("is_active", true).order("display_name"),
+      client.from("partner_organizations").select("id, display_name, organization_type, district, municipality, verified_source_url, is_demo").eq("is_active", true).eq("is_demo", DEMO_CONTACT_MODE).order("display_name"),
     ]);
     if (accountsResult.error || orgsResult.error) {
       setNoticeKind("error");
@@ -78,21 +81,34 @@ export function OrganizationAdminReview({
       return;
     }
     const { error } = await client.from("partner_organizations").insert({
-      ...orgForm,
-      verified_source_url: orgForm.verified_source_url.trim(),
+      display_name: orgForm.display_name.trim(),
+      organization_type: orgForm.organization_type,
+      district: orgForm.district.trim(),
+      municipality: orgForm.municipality.trim(),
+      service_area: `${orgForm.municipality.trim()}, ${orgForm.district.trim()}`,
+      verified_source_url: DEMO_CONTACT_MODE ? null : orgForm.verified_source_url.trim(),
+      is_demo: DEMO_CONTACT_MODE,
+      phone_display: orgForm.phone_display.trim() || null,
+      website_url: orgForm.website_url.trim() || null,
+      latitude: DEMO_CONTACT_MODE ? Number(orgForm.latitude) : null,
+      longitude: DEMO_CONTACT_MODE ? Number(orgForm.longitude) : null,
       is_active: true,
       created_by: user.id,
     });
     if (error) {
       setNoticeKind("error");
-      setNotice("Partner was not added. Use a verified HTTPS organization source and complete every required field.");
+      setNotice(DEMO_CONTACT_MODE
+        ? "Demo partner was not added. Check the map coordinates are within Nepal and complete the required fields."
+        : "Partner was not added. Use a verified HTTPS organization source and complete every required field.");
     }
     else {
-      setOrgForm({ display_name: "", organization_type: "krishi_gyan_kendra", district: "", municipality: "", verified_source_url: "" });
+      setOrgForm({ display_name: "", organization_type: "krishi_gyan_kendra", district: "", municipality: "", verified_source_url: "", phone_display: "", website_url: "", latitude: "", longitude: "" });
       await load();
       setPartnerDirectoryOpen(false);
       setNoticeKind("success");
-      setNotice("Partner added. Select it on the JTA request below to assign access.");
+      setNotice(DEMO_CONTACT_MODE
+        ? "Demo partner added. Approve and assign a registered adviser account to let it receive farmer cases."
+        : "Partner added. Select it on the JTA request below to assign access.");
     }
     setBusy(null);
   }
@@ -166,7 +182,7 @@ export function OrganizationAdminReview({
           <summary className="min-h-8 cursor-pointer font-bold text-emerald-950">How access approval works</summary>
           <ol className="mt-3 space-y-2 pl-5 leading-5 marker:font-bold marker:text-emerald-800">
             <li>Check the JTA’s affiliation with the requested office outside this app.</li>
-            <li>If it is missing from the list, add that partner below using an official HTTPS source.</li>
+            <li>If it is missing from the list, add it below. Live mode requires an official source; demo mode uses a clearly labeled in-app listing.</li>
             <li>Select the correct partner, then choose <strong>Approve and assign</strong>. This grants access to that partner’s cases.</li>
           </ol>
           <p className="mt-3 border-t border-emerald-950/10 pt-3 leading-5">Approval does not publish an adviser report. Each report still needs its own explicit approval before the farmer can see it.</p>
@@ -216,7 +232,11 @@ export function OrganizationAdminReview({
 
         <details open={partnerDirectoryOpen} onToggle={(event) => setPartnerDirectoryOpen(event.currentTarget.open)} className="mt-4 rounded-xl border border-emerald-950/10 bg-white p-4 sm:mt-5 sm:p-6">
           <summary className="min-h-8 cursor-pointer text-base font-extrabold text-stone-900 sm:text-lg">Partner directory · add an organization</summary>
-          <p className="mt-2 text-sm leading-5 text-stone-600">Use an official website or government source. Farmers can select a partner after an adviser is assigned to it.</p>
+          {DEMO_CONTACT_MODE ? (
+            <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm leading-5 text-amber-950">Demo-only directory is active. This listing will be marked as demo, will replace Tavily contacts in the app, and its phone number will not be callable. Use a demo phone number and a map pin you can explain.</p>
+          ) : (
+            <p className="mt-2 text-sm leading-5 text-stone-600">Use an official government source. Farmers can select a partner after an adviser is assigned to it.</p>
+          )}
           <form onSubmit={createPartner} className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="text-sm font-semibold text-stone-800">Organization name
               <input aria-label="Organization name" placeholder="For example, Krishi Gyan Kendra" required maxLength={160} value={orgForm.display_name} onChange={(e) => setOrgForm({ ...orgForm, display_name: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
@@ -230,10 +250,32 @@ export function OrganizationAdminReview({
             <label className="text-sm font-semibold text-stone-800">Municipality
               <input aria-label="Municipality" placeholder="Municipality" required value={orgForm.municipality} onChange={(e) => setOrgForm({ ...orgForm, municipality: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
             </label>
-            <label className="text-sm font-semibold text-stone-800 sm:col-span-2">Verified official HTTPS source URL
-              <input aria-label="Verified official HTTPS source" placeholder="https://official-organization-site.gov.np" type="url" required value={orgForm.verified_source_url} onChange={(e) => setOrgForm({ ...orgForm, verified_source_url: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
-            </label>
-            <button disabled={busy !== null} className="min-h-12 rounded-lg bg-emerald-900 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:col-span-2">{busy === "partner" ? "Saving…" : "Add verified partner"}</button>
+            {DEMO_CONTACT_MODE ? <>
+              <label className="text-sm font-semibold text-stone-800">Demo phone number (display only)
+                <input aria-label="Demo phone number" placeholder="Enter a demo-only number" value={orgForm.phone_display} onChange={(e) => setOrgForm({ ...orgForm, phone_display: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <label className="text-sm font-semibold text-stone-800">Website (optional)
+                <input aria-label="Demo website" placeholder="https://example.org" type="url" value={orgForm.website_url} onChange={(e) => setOrgForm({ ...orgForm, website_url: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <label className="text-sm font-semibold text-stone-800">Map latitude
+                <input aria-label="Map latitude" type="number" min="26" max="30.6" step="any" required value={orgForm.latitude} onChange={(e) => setOrgForm({ ...orgForm, latitude: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <label className="text-sm font-semibold text-stone-800">Map longitude
+                <input aria-label="Map longitude" type="number" min="80" max="88.3" step="any" required value={orgForm.longitude} onChange={(e) => setOrgForm({ ...orgForm, longitude: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <p className="text-xs leading-5 text-stone-500 sm:col-span-2">Coordinates place the demo pin and determine the nearest-list ranking when the farmer shares GPS. Use a location you are authorized to show; the app labels this as a demo listing.</p>
+            </> : <>
+              <label className="text-sm font-semibold text-stone-800">Public phone number (optional)
+                <input aria-label="Public phone number" placeholder="Number shown on the official source" value={orgForm.phone_display} onChange={(e) => setOrgForm({ ...orgForm, phone_display: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <label className="text-sm font-semibold text-stone-800">Website (optional)
+                <input aria-label="Partner website" placeholder="https://official-site.gov.np" type="url" value={orgForm.website_url} onChange={(e) => setOrgForm({ ...orgForm, website_url: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+              <label className="text-sm font-semibold text-stone-800 sm:col-span-2">Verified official HTTPS source URL
+                <input aria-label="Verified official HTTPS source" placeholder="https://official-organization-site.gov.np" type="url" required value={orgForm.verified_source_url} onChange={(e) => setOrgForm({ ...orgForm, verified_source_url: e.target.value })} className="mt-1.5 min-h-12 w-full rounded-lg border border-stone-300 px-3 text-base font-normal" />
+              </label>
+            </>}
+            <button disabled={busy !== null} className="min-h-12 rounded-lg bg-emerald-900 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-800 disabled:opacity-50 sm:col-span-2">{busy === "partner" ? "Saving…" : DEMO_CONTACT_MODE ? "Add demo partner" : "Add verified partner"}</button>
           </form>
         </details>
       </section>

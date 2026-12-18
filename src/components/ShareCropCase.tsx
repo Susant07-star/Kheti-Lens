@@ -5,6 +5,8 @@ import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
 import { fetchEvidencePacketPdfBlob, type EvidencePacketPdfInput } from "@/lib/summary-pdf";
 import type { FinalTriageReport } from "@/types/triage";
 
+const DEMO_CONTACT_MODE = process.env.NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE === "demo";
+
 type Partner = { id: string; display_name: string; organization_type: string; district: string; municipality: string };
 
 export function ShareCropCase({
@@ -32,14 +34,15 @@ export function ShareCropCase({
     if (!open || !area.district || !area.municipality) return;
     let active = true;
     setLoading(true);
-    void getSupabaseBrowserClient()
+    const client = getSupabaseBrowserClient();
+    let directoryQuery = client
       .from("partner_organizations")
       .select("id, display_name, organization_type, district, municipality")
       .eq("is_active", true)
-      .eq("district", area.district)
-      .eq("municipality", area.municipality)
-      .order("display_name")
-      .then(({ data, error }) => {
+      .eq("is_demo", DEMO_CONTACT_MODE)
+      .eq("district", area.district);
+    if (!DEMO_CONTACT_MODE) directoryQuery = directoryQuery.eq("municipality", area.municipality);
+    void directoryQuery.order("display_name").then(({ data, error }) => {
         if (!active) return;
         if (error) setNotice("Partner directory is unavailable. Try again later.");
         else setPartners((data ?? []) as Partner[]);
@@ -132,9 +135,9 @@ export function ShareCropCase({
   return (
     <section className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs">
       <h3 className="font-extrabold text-stone-900">Ask a local agriculture adviser</h3>
-      <p className="mt-1 text-sm leading-6 text-stone-600">Choose a verified partner in your confirmed locality. Nothing is shared until you consent and send.</p>
+      <p className="mt-1 text-sm leading-6 text-stone-600">{DEMO_CONTACT_MODE ? "Choose the Kheti Lens demo partner for this test. The report and PDF go to its assigned in-app adviser account." : "Choose a verified partner in your confirmed locality. Nothing is shared until you consent and send."}</p>
       {!open ? <button type="button" onClick={() => { setOpen(true); setNotice(null); }} className="mt-3 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-bold text-white">Choose an adviser</button> : <div className="mt-4 space-y-3">
-        {(!area.district || !area.municipality || area.mode === "VISUAL_ONLY") ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Confirm a district and municipality before choosing a partner.</p> : loading ? <p role="status" className="text-sm text-stone-600">Loading verified partners…</p> : partners.length === 0 ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No verified partner is listed for {area.municipality}, {area.district}. Your report has not been sent.</p> : <label className="block text-sm font-semibold text-stone-800">Partner organization<select value={partnerId} onChange={(event) => setPartnerId(event.target.value)} className="mt-2 w-full rounded-xl border border-stone-300 bg-white px-3 py-3"><option value="">Select a partner</option>{partners.map((partner) => <option key={partner.id} value={partner.id}>{partner.display_name} · {partner.organization_type.replaceAll("_", " ")}</option>)}</select></label>}
+        {(!area.district || !area.municipality || area.mode === "VISUAL_ONLY") ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Confirm a district and municipality before choosing a partner.</p> : loading ? <p role="status" className="text-sm text-stone-600">Loading {DEMO_CONTACT_MODE ? "demo partners" : "verified partners"}…</p> : partners.length === 0 ? <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">No {DEMO_CONTACT_MODE ? "demo partner" : "verified partner"} is listed for {area.municipality}, {area.district}. Your report has not been sent.</p> : <label className="block text-sm font-semibold text-stone-800">{DEMO_CONTACT_MODE ? "Demo partner organization" : "Partner organization"}<select value={partnerId} onChange={(event) => setPartnerId(event.target.value)} className="mt-2 w-full rounded-xl border border-stone-300 bg-white px-3 py-3"><option value="">Select a partner</option>{partners.map((partner) => <option key={partner.id} value={partner.id}>{DEMO_CONTACT_MODE ? "DEMO · " : ""}{partner.display_name} · {partner.organization_type.replaceAll("_", " ")}</option>)}</select></label>}
         {partners.length > 0 && <label className="flex items-start gap-3 rounded-xl bg-emerald-50 p-3 text-sm leading-6 text-emerald-950"><input type="checkbox" checked={consented} onChange={(event) => setConsented(event.target.checked)} className="mt-1 h-4 w-4 accent-emerald-900" /><span>I agree to share my name and email, confirmed area, crop report, and Summary PDF with the selected organization so it can respond to me.</span></label>}
         <div className="flex flex-wrap gap-2"><button type="button" disabled={busy || loading || !partnerId || !consented || !result || ticketCreated} onClick={() => void submit()} className="rounded-xl bg-emerald-900 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">{busy ? "Sending…" : ticketCreated ? "Ticket created" : "Send case and PDF"}</button><button type="button" disabled={busy} onClick={() => setOpen(false)} className="rounded-xl border border-stone-300 px-4 py-3 text-sm font-bold text-stone-700">{ticketCreated ? "Close" : "Cancel"}</button></div>
       </div>}

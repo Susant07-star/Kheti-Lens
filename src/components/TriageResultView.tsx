@@ -82,6 +82,8 @@ function AgricultureOfficeMapCard({
   onRetry: () => void;
 }) {
   const isNepali = language === "ne";
+  const isDemoPartnerDirectory =
+    envelope?.data?.listing_mode === "demo_partner_directory";
   const googleMapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY ?? "";
   const rankedContacts = rankAgricultureContacts(
     area,
@@ -140,7 +142,9 @@ function AgricultureOfficeMapCard({
             </span>
             <div className="min-w-0">
               <h2 className="text-sm font-extrabold leading-snug text-[#123D2F]">
-                {hasGpsDistance
+                {isDemoPartnerDirectory
+                  ? "Kheti Lens demo partner near this area"
+                  : hasGpsDistance
                   ? isNepali
                     ? "नजिकको सूचीबद्ध कृषि कार्यालय"
                     : "Closest listed office with a mapped location"
@@ -161,6 +165,11 @@ function AgricultureOfficeMapCard({
               <h3 className="break-words text-sm font-bold text-stone-900">
                 {contact.organization_name}
               </h3>
+              {contact.is_demo_listing && (
+                <p className="mt-1 rounded-md bg-amber-100 px-2 py-1 text-[11px] font-bold text-amber-900">
+                  DEMO LISTING · not an official public office
+                </p>
+              )}
               {contact.service_area && (
                 <p className="mt-1 break-words text-xs text-stone-600">
                   {contact.service_area}
@@ -177,7 +186,7 @@ function AgricultureOfficeMapCard({
                   </a>
                 ) : contact.phone_display ? (
                   <span className="break-words text-stone-700">
-                    {contact.phone_display} · {isNepali ? "नम्बर अप्रमाणित" : "unverified number"}
+                    {contact.phone_display} · {contact.is_demo_listing ? "demo number · display only" : (isNepali ? "unverified number" : "unverified number")}
                   </span>
                 ) : (
                   <span className="text-stone-600">
@@ -185,15 +194,15 @@ function AgricultureOfficeMapCard({
                   </span>
                 )}
               </div>
-              <a
-                href={contact.source_url}
+              {(contact.is_demo_listing ? contact.website_url : contact.source_url) && <a
+                href={(contact.is_demo_listing ? contact.website_url : contact.source_url)!}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-900 underline underline-offset-2 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
               >
-                {isNepali ? "आधिकारिक सम्पर्क विवरण" : "Official contact listing"}
+                {isNepali ? "आधिकारिक सम्पर्क विवरण" : contact.is_demo_listing ? "Website" : "Official contact listing"}
                 <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
-              </a>
+              </a>}
             </div>
           ) : (
             <div className="mt-4 rounded-xl bg-stone-50 p-3 text-xs leading-relaxed text-stone-700">

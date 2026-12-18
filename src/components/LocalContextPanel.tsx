@@ -128,17 +128,23 @@ export function LocalContextPanel({
     area,
     agricultureContactsEnvelope?.data?.contacts ?? []
   );
+  const isDemoPartnerDirectory =
+    agricultureContactsEnvelope?.data?.listing_mode === "demo_partner_directory";
   const agricultureContactListingsFound = rankedAgricultureContacts.length > 0;
   const agricultureContactsStatusLabel = agricultureContactsLoading
     ? language === "ne"
       ? "खोज्दैछ"
       : "Searching"
     : agricultureContactsEnvelope?.status === "available"
-      ? language === "ne"
+      ? isDemoPartnerDirectory
+        ? "Demo partner"
+        : language === "ne"
         ? "प्रमाणित सम्पर्क"
         : "Verified contact"
       : agricultureContactsEnvelope?.status === "no_verified_contact"
-        ? agricultureContactListingsFound
+        ? isDemoPartnerDirectory
+          ? "No demo partner configured"
+          : agricultureContactListingsFound
           ? language === "ne"
             ? "नम्बर प्रमाणित छैन"
             : "Number not verified"
@@ -159,7 +165,10 @@ export function LocalContextPanel({
     agricultureContactsEnvelope?.error_message?.includes("HTTP 401") ?? false;
   const agricultureContactsNoVerifiedNumber =
     agricultureContactsEnvelope?.status === "no_verified_contact";
-  const agricultureContactsMessage = agricultureContactsLoading
+  const agricultureContactsMessage = isDemoPartnerDirectory &&
+    agricultureContactsEnvelope?.status === "no_verified_contact"
+    ? "No demo partner is configured for this area. Add one in Admin review with its map pin."
+    : agricultureContactsLoading
     ? language === "ne"
       ? "आधिकारिक स्थानीय कृषि सम्पर्क खोज्दैछ..."
       : "Searching official local agriculture contacts..."
@@ -456,7 +465,9 @@ export function LocalContextPanel({
           <section className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200/70">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-stone-800">
-                {language === "ne"
+                {isDemoPartnerDirectory
+                  ? "Kheti Lens demo partner directory"
+                  : language === "ne"
                   ? "नजिकका JTA / कृषि ज्ञान केन्द्र"
                   : "Nearby JTA / Krishi Gyan Kendra"}
               </span>
@@ -475,7 +486,9 @@ export function LocalContextPanel({
             </p>
             {agricultureContactsEnvelope && (
               <p className="mt-1 text-[9px] text-stone-400">
-                {agricultureContactsEnvelope.source.startsWith("Tavily Search")
+                {isDemoPartnerDirectory
+                  ? "Kheti Lens demo directory"
+                  : agricultureContactsEnvelope.source.startsWith("Tavily Search")
                   ? "Tavily Search"
                   : agricultureContactsEnvelope.source} ·{" "}
                 {agricultureContactsEnvelope.geographic_resolution}
@@ -492,7 +505,7 @@ export function LocalContextPanel({
                 {rankedAgricultureContacts.map(
                   ({ contact, distanceKm, isClosestListed }) => (
                     <li
-                      key={`${contact.source_url}:${contact.organization_name}`}
+                      key={`${contact.organization_name}:${contact.office_location?.maps_url ?? "no-map"}`}
                       className="rounded-lg border border-stone-100 bg-stone-50 p-2"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -500,6 +513,11 @@ export function LocalContextPanel({
                           <div className="text-[11px] font-semibold text-stone-800">
                             {contact.organization_name}
                           </div>
+                          {contact.is_demo_listing && (
+                            <div className="mt-1 inline-flex rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-900">
+                              DEMO · not an official public office
+                            </div>
+                          )}
                           {(contact.role ||
                             contact.person_or_office_name !==
                               contact.organization_name) && (
@@ -542,7 +560,9 @@ export function LocalContextPanel({
                         ) : contact.phone_display ? (
                           <span className="text-stone-600">
                             {contact.phone_display} ·{" "}
-                            {language === "ne"
+                            {contact.is_demo_listing
+                              ? "Demo number · display only"
+                              : language === "ne"
                               ? "नम्बर प्रमाणित छैन"
                               : "Number not verified"}
                           </span>
@@ -556,14 +576,16 @@ export function LocalContextPanel({
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px]">
-                        <a
+                        {contact.is_demo_listing ? (
+                          contact.website_url && <a href={contact.website_url} target="_blank" rel="noopener noreferrer" className="font-medium text-emerald-800 underline underline-offset-2">Website</a>
+                        ) : contact.source_url && <a
                           href={contact.source_url}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="font-medium text-emerald-800 underline underline-offset-2"
                         >
                           {language === "ne" ? "आधिकारिक स्रोत" : "Official source"}
-                        </a>
+                        </a>}
                         {contact.office_location?.maps_url && (
                           <a
                             href={contact.office_location.maps_url}
