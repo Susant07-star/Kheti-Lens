@@ -10,7 +10,6 @@ import { TopBar } from "@/components/TopBar";
 import { TriageResultView } from "@/components/TriageResultView";
 import { VoiceQaLedgerStep } from "@/components/VoiceQaLedgerStep";
 import { t } from "@/data/i18n";
-import { PILOT_CROP } from "@/data/pilot-crop";
 import { LiveVoiceSessionClient } from "@/lib/client/live-voice-client";
 import { calculateLabelMix, LabelMixValidationError } from "@/lib/label-mix";
 import {
@@ -32,6 +31,7 @@ import type {
   LiveToolCallHandler,
   ProductLabelPanelId,
 } from "@/types/live";
+import type { FinalTriageReport } from "@/types/triage";
 import {
   toBackendConfirmedArea,
   type CapturedEvidenceFrame,
@@ -74,10 +74,6 @@ export default function KhetiLensApp() {
   const [agricultureContactsLoading, setAgricultureContactsLoading] =
     useState(false);
   const agricultureContactsRequestId = useRef(0);
-  const [soilResearch, setSoilResearch] = useState<SoilResearchResult | null>(
-    null
-  );
-
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [liveState, setLiveState] = useState<LiveConnectionState>("idle");
@@ -100,6 +96,7 @@ export default function KhetiLensApp() {
 
   const [isSubmittingTriage, setIsSubmittingTriage] = useState(false);
   const [triageError, setTriageError] = useState<string | null>(null);
+  const [triageResult, setTriageResult] = useState<FinalTriageReport | null>(null);
   const [resultVisited, setResultVisited] = useState(false);
 
   const [offlineModalOpen, setOfflineModalOpen] = useState(false);
@@ -129,12 +126,6 @@ export default function KhetiLensApp() {
       };
     }
   }, []);
-
-  useEffect(() => {
-    if (soilResearch) {
-      console.log("Selected location soil research:", soilResearch);
-    }
-  }, [soilResearch]);
 
   const appendLedger = useCallback(
     (entry: Omit<EvidenceLedgerEntry, "id" | "timestamp">) => {
@@ -332,39 +323,76 @@ export default function KhetiLensApp() {
   const fetchSoilResearchForArea = useCallback(
     async (areaToQuery: UiConfirmedArea) => {
       const requestId = ++soilResearchRequestIdRef.current;
-      setSoilResearch(null);
       if (areaToQuery.mode === "VISUAL_ONLY") return;
+
+      const district = areaToQuery.district?.trim();
+      const municipality = areaToQuery.municipality?.trim();
+      if (!district || !municipality) {
+        appendLedger({
+          type: "LOCAL_CONTEXT",
+          label: "Soil web research (unverified; unavailable)",
+          content: "District and municipality are required; exact GPS is not sent to this search.",
+          source: "Tavily Search",
+        });
+        return;
+      }
 
       try {
         const res = await fetch("/api/research/soil", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            area: toBackendConfirmedArea(areaToQuery),
+            area: {
+              mode: "manual_locality",
+              district,
+              municipality,
+              ...(areaToQuery.ward ? { ward: areaToQuery.ward } : {}),
+              confirmed_at: areaToQuery.confirmedAt,
+            },
           }),
         });
-        const responseBody = await res.json();
+        const responseBody: unknown = await res.json();
         if (!res.ok) {
           throw new Error(
-            typeof responseBody.error === "string"
+            typeof responseBody === "object" && responseBody !== null &&
+              "error" in responseBody && typeof responseBody.error === "string"
               ? responseBody.error
               : `Soil research API HTTP ${res.status}`
           );
         }
 
         if (requestId === soilResearchRequestIdRef.current) {
-          setSoilResearch(responseBody as SoilResearchResult);
+          const result = responseBody as SoilResearchResult;
+          appendLedger({
+            type: "LOCAL_CONTEXT",
+            label: `Soil web research (${result.sources.length} source${result.sources.length === 1 ? "" : "s"}; unverified)`,
+            content: [
+              result.answer ? `Unverified search summary: ${result.answer}` : null,
+              ...result.sources.map(
+                (source) => `${source.title}: ${source.content} (${source.url})`
+              ),
+              result.sources.length === 0 && !result.answer
+                ? "No soil research summary or sources were returned."
+                : null,
+            ].filter((line): line is string => line !== null).join("\n"),
+            source: `Tavily Search · ${result.location} · ${result.retrieved_at}`,
+          });
         }
       } catch (error) {
         if (requestId === soilResearchRequestIdRef.current) {
-          console.error(
-            "Could not fetch soil research for selected location.",
-            error
-          );
+          appendLedger({
+            type: "LOCAL_CONTEXT",
+            label: "Soil web research (unavailable)",
+            content:
+              error instanceof Error
+                ? error.message
+                : "Could not fetch soil research for selected location.",
+            source: "Tavily Search",
+          });
         }
       }
     },
-    []
+    [appendLedger]
   );
 
   const handleConfirmArea = (area: UiConfirmedArea) => {
@@ -625,7 +653,6 @@ export default function KhetiLensApp() {
 
     void client.connect({
       language,
-      crop: PILOT_CROP.nameEn,
       areaLabel,
       initialMuted: micMuted,
       greetOnConnect: true,
@@ -711,9 +738,75 @@ export default function KhetiLensApp() {
     setIsSubmittingTriage(true);
     setTriageError(null);
     try {
+      const area =
+        confirmedArea && confirmedArea.mode !== "VISUAL_ONLY"
+          ? {
+              display_label: confirmedArea.displayLabelEn,
+              ...(confirmedArea.district ? { district: confirmedArea.district } : {}),
+              ...(confirmedArea.municipality
+                ? { municipality: confirmedArea.municipality }
+                : {}),
+              ...(confirmedArea.ward ? { ward: confirmedArea.ward } : {}),
+            }
+          : undefined;
+      const response = await fetch("/api/triage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          language,
+          ...(area ? { area } : {}),
+          farmer_notes: farmerNotes,
+          transcript: transcript.map((turn) => ({
+            speaker: turn.speaker,
+            text: turn.text,
+            corrected: turn.corrected === true,
+          })),
+          ledger: ledger.map((entry) => ({
+            type: entry.type,
+            label: entry.label,
+            content: entry.content,
+            ...(entry.source ? { source: entry.source } : {}),
+            timestamp: entry.timestamp,
+          })),
+          frames: evidenceFrames
+            .filter((frame) => frame.quality.passed)
+            .slice(0, 6)
+            .map((frame) => ({
+              data_url: frame.dataUrl,
+              requested_part: frame.requestedPart,
+              captured_at: frame.capturedAt,
+              quality_passed: frame.quality.passed,
+            })),
+        }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        const errorMessage =
+          typeof payload === "object" && payload !== null &&
+          "error" in payload && typeof payload.error === "string"
+            ? payload.error
+            : `Final triage could not be completed (HTTP ${response.status}).`;
+        throw new Error(errorMessage);
+      }
+      if (
+        typeof payload !== "object" || payload === null ||
+        !("report" in payload) || typeof payload.report !== "object" ||
+        payload.report === null || !("triage_state" in payload.report)
+      ) {
+        throw new Error("Final triage returned an invalid result. Please retry.");
+      }
+
+      setTriageResult(payload.report as FinalTriageReport);
       disconnectLiveVoice();
       setResultVisited(true);
       setStage("RESULT");
+    } catch (error) {
+      setTriageError(
+        error instanceof Error
+          ? error.message
+          : "Final triage could not be completed. Please retry or contact a local agriculture adviser."
+      );
     } finally {
       setIsSubmittingTriage(false);
     }
@@ -730,6 +823,7 @@ export default function KhetiLensApp() {
     setProductHelpMode(false);
     productLabelDirectionsCapturedRef.current = false;
     setTriageError(null);
+    setTriageResult(null);
     setResultVisited(false);
     setStage("AREA");
   };
@@ -929,6 +1023,7 @@ export default function KhetiLensApp() {
             area={confirmedArea}
             evidenceFrames={evidenceFrames}
             farmerNotes={farmerNotes}
+            result={triageResult}
             onRetakeScan={() => setStage("SCAN")}
             onStartNewCase={handleResetCase}
           />

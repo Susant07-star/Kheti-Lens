@@ -1,9 +1,4 @@
-export const PILOT_CROP = {
-  id: "tomato",
-  nameEn: "Tomato (Pilot Crop)",
-  nameNe: "गोलभेडा (पाइलट बाली)",
-  scientificName: "Solanum lycopersicum",
-  guidedViews: [
+export const GUIDED_PLANT_VIEWS = [
     {
       id: "whole_plant",
       labelEn: "Whole Plant & Neighbors",
@@ -40,5 +35,4 @@ export const PILOT_CROP = {
       promptNe:
         "माटो नजिकको मुख्य डाँठ देखाउनुहोस् (कालो दाग वा ओइलाएको जाँच गर्न)।",
     },
-  ],
-} as const;
+] as const;
