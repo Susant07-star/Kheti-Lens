@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -19,13 +19,21 @@ import { t } from "@/data/i18n";
 import { PILOT_CROP } from "@/data/pilot-crop";
 import {
   evaluateImageFile,
+  grabVideoFrameCanvas,
   runGuidedCaptureWindow,
 } from "@/lib/image-quality";
-import type { LiveConnectionState } from "@/types/live";
+import {
+  GUIDED_PLANT_PART_IDS,
+  PRODUCT_LABEL_PANEL_IDS,
+  type LiveConnectionState,
+  type LiveToolCallHandler,
+  type ProductLabelPanelId,
+} from "@/types/live";
 import type { CapturedEvidenceFrame, Language } from "@/types/ui";
 
 interface GuidedScanStepProps {
   language: Language;
+  productHelpMode: boolean;
   lowBandwidth: boolean;
   micMuted: boolean;
   liveState: LiveConnectionState;
@@ -38,12 +46,16 @@ interface GuidedScanStepProps {
   onToggleLowBandwidth: () => void;
   onToggleMute: () => void;
   onFrameCaptured: (frame: CapturedEvidenceFrame) => void;
+  onProductLabelPanelCaptured: (panel: ProductLabelPanelId) => void;
+  onSendVideoFrame: (jpegDataUrl: string) => boolean;
+  onRegisterLiveToolHandler: (handler: LiveToolCallHandler | null) => void;
   onDeleteFrame: (frameId: string) => void;
   onStopVisualScan: () => void;
 }
 
 export function GuidedScanStep({
   language,
+  productHelpMode,
   lowBandwidth,
   micMuted,
   liveState,
@@ -56,12 +68,16 @@ export function GuidedScanStep({
   onToggleLowBandwidth,
   onToggleMute,
   onFrameCaptured,
+  onProductLabelPanelCaptured,
+  onSendVideoFrame,
+  onRegisterLiveToolHandler,
   onDeleteFrame,
   onStopVisualScan,
 }: GuidedScanStepProps) {
   const copy = t(language);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -69,6 +85,8 @@ export function GuidedScanStep({
     PILOT_CROP.guidedViews[0].id
   );
   const [captureProgress, setCaptureProgress] = useState<number | null>(null);
+  const [selectedLabelPanel, setSelectedLabelPanel] =
+    useState<ProductLabelPanelId>("front");
   const [toast, setToast] = useState<{ passed: boolean; text: string } | null>(
     null
   );
@@ -77,8 +95,204 @@ export function GuidedScanStep({
     PILOT_CROP.guidedViews.find((g) => g.id === selectedGuideId) ||
     PILOT_CROP.guidedViews[0];
 
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setCameraActive(false);
+  }, []);
+
+  const sendLabelImageToLive = useCallback(
+    async (dataUrl: string): Promise<boolean> => {
+      const deadline = Date.now() + 3_000;
+      while (Date.now() < deadline) {
+        if (onSendVideoFrame(dataUrl)) return true;
+        await new Promise((resolve) => setTimeout(resolve, 125));
+      }
+      return false;
+    },
+    [cameraActive, onSendVideoFrame]
+  );
+
+  const captureProductLabelPanel = useCallback(
+    async (panel: ProductLabelPanelId): Promise<Record<string, unknown>> => {
+      const video = videoRef.current;
+      if (!cameraActive || !video || captureProgress !== null) {
+        return { ok: false, error: "Camera scan is not active." };
+      }
+
+      setSelectedLabelPanel(panel);
+      if (panel === "front") onProductLabelPanelCaptured(panel);
+      setCaptureProgress(10);
+      let result: Awaited<ReturnType<typeof runGuidedCaptureWindow>>;
+      try {
+        result = await runGuidedCaptureWindow(video, {
+          durationMs: 1_500,
+          sampleIntervalMs: 250,
+          jpegQuality: lowBandwidth ? 0.78 : 0.9,
+          onProgress: (progress) => setCaptureProgress(progress),
+        });
+      } finally {
+        setCaptureProgress(null);
+      }
+      if (!result.passed || !result.dataUrl) {
+        setToast({
+          passed: false,
+          text: language === "ne" ? result.quality.reasonNe : result.quality.reasonEn,
+        });
+        return {
+          ok: false,
+          error: result.quality.reasonEn,
+          retry_with_better_lighting_or_focus: true,
+        };
+      }
+
+      if (!(await sendLabelImageToLive(result.dataUrl))) {
+        return {
+          ok: false,
+          error: "Could not send the clear label image to Live. Keep the camera open and retry.",
+        };
+      }
+      setToast({
+        passed: true,
+        text: language === "ne" ? "लेबलको स्पष्ट फोटो AI मा पठाइयो ✓" : "Clear label photo sent to Live ✓",
+      });
+      onProductLabelPanelCaptured(panel);
+      return {
+        ok: true,
+        panel,
+        image_sent_to_live: true,
+        quality_check: "blur_and_brightness_passed; text_legibility_still_requires_model_review",
+        stored_as_crop_evidence: false,
+      };
+    },
+    [cameraActive, captureProgress, language, lowBandwidth, onProductLabelPanelCaptured, sendLabelImageToLive]
+  );
+
+  const handleLiveToolCall = useCallback<LiveToolCallHandler>(
+    async (name, args) => {
+      if (name === "stop_camera_scan") {
+        stopCamera();
+        onStopVisualScan();
+        return { ok: true, camera_active: false };
+      }
+      if (name === "capture_product_label") {
+        const panel = args.panel;
+        if (
+          typeof panel !== "string" ||
+          !PRODUCT_LABEL_PANEL_IDS.includes(
+            panel as (typeof PRODUCT_LABEL_PANEL_IDS)[number]
+          )
+        ) {
+          return { ok: false, error: "Requested label panel is invalid." };
+        }
+        return captureProductLabelPanel(
+          panel as (typeof PRODUCT_LABEL_PANEL_IDS)[number]
+        );
+      }
+      if (productHelpMode && name === "capture_evidence_frame") {
+        return {
+          ok: false,
+          error: "Product-help mode is active. Capture product label panels only.",
+        };
+      }
+      if (name !== "capture_evidence_frame") {
+        return { ok: false, error: "Unsupported camera action." };
+      }
+
+      const requestedPart = args.plant_part_id;
+      if (
+        typeof requestedPart !== "string" ||
+        !GUIDED_PLANT_PART_IDS.includes(
+          requestedPart as (typeof GUIDED_PLANT_PART_IDS)[number]
+        )
+      ) {
+        return { ok: false, error: "Requested plant view is invalid." };
+      }
+      const guide = PILOT_CROP.guidedViews.find(
+        (view) => view.id === requestedPart
+      );
+      if (!cameraActive || !videoRef.current || !guide || captureProgress !== null) {
+        return { ok: false, error: "Camera scan is not active." };
+      }
+      if (evidenceFrames.length >= 6) {
+        return {
+          ok: false,
+          error: "Evidence frame limit reached.",
+          frame_limit_reached: true,
+          call_stop_camera_scan: true,
+        };
+      }
+
+      setSelectedGuideId(guide.id);
+      setCaptureProgress(10);
+      let result: Awaited<ReturnType<typeof runGuidedCaptureWindow>>;
+      try {
+        result = await runGuidedCaptureWindow(videoRef.current, {
+          jpegQuality: lowBandwidth ? 0.65 : 0.84,
+          onProgress: setCaptureProgress,
+        });
+      } finally {
+        setCaptureProgress(null);
+      }
+      if (!result.passed || !result.dataUrl) {
+        setToast({
+          passed: false,
+          text: language === "ne" ? result.quality.reasonNe : result.quality.reasonEn,
+        });
+        return { ok: false, error: result.quality.reasonEn };
+      }
+
+      onFrameCaptured({
+        id: `live-cap-${Date.now().toString(36)}`,
+        dataUrl: result.dataUrl,
+        capturedAt: new Date().toISOString(),
+        requestedPart: guide.id,
+        note: guide.labelEn,
+        quality: result.quality,
+        source: "GUIDED_AUTO_WINDOW",
+      });
+      const passingViewIds = new Set(
+        evidenceFrames
+          .filter(
+            (frame) =>
+              frame.source === "GUIDED_AUTO_WINDOW" && frame.quality.passed
+          )
+          .map((frame) => frame.requestedPart)
+      );
+      passingViewIds.add(guide.id);
+      const acceptedFrameCount = evidenceFrames.length + 1;
+      setToast({ passed: true, text: language === "ne" ? "स्पष्ट फोटो कैद भयो ✓" : "Clear view captured ✓" });
+      return {
+        ok: true,
+        plant_part_id: guide.id,
+        quality_check: "passed",
+        accepted_frame_count: acceptedFrameCount,
+        distinct_passing_view_count: passingViewIds.size,
+        minimum_distinct_passing_views: 2,
+        frame_limit_reached: acceptedFrameCount >= 6,
+      };
+    },
+    [
+      captureProgress,
+      captureProductLabelPanel,
+      evidenceFrames,
+      language,
+      lowBandwidth,
+      onFrameCaptured,
+      onSendVideoFrame,
+      onStopVisualScan,
+      productHelpMode,
+      stopCamera,
+    ]
+  );
+
   useEffect(() => {
-    let activeStream: MediaStream | null = null;
+    onRegisterLiveToolHandler(handleLiveToolCall);
+    return () => onRegisterLiveToolHandler(null);
+  }, [handleLiveToolCall, onRegisterLiveToolHandler]);
+
+  useEffect(() => {
     let cancelled = false;
 
     async function startCamera() {
@@ -108,7 +322,7 @@ export function GuidedScanStep({
           stream.getTracks().forEach((tr) => tr.stop());
           return;
         }
-        activeStream = stream;
+        streamRef.current = stream;
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => undefined);
@@ -131,12 +345,26 @@ export function GuidedScanStep({
 
     return () => {
       cancelled = true;
-      if (activeStream) {
-        activeStream.getTracks().forEach((tr) => tr.stop());
-      }
+      stopCamera();
       setCameraActive(false);
     };
-  }, [language, lowBandwidth]);
+  }, [language, lowBandwidth, stopCamera]);
+
+  useEffect(() => {
+    if (!cameraActive) return;
+    const interval = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video) return;
+      const canvas = grabVideoFrameCanvas(video, 640);
+      if (canvas) onSendVideoFrame(canvas.toDataURL("image/jpeg", 0.55));
+    }, 1_000);
+    return () => window.clearInterval(interval);
+  }, [cameraActive, onSendVideoFrame]);
+
+  const handleEndScan = () => {
+    stopCamera();
+    onStopVisualScan();
+  };
 
   const handleGuidedCapture = async () => {
     if (!videoRef.current || captureProgress !== null || evidenceFrames.length >= 6) {
@@ -186,7 +414,7 @@ export function GuidedScanStep({
   ) => {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || evidenceFrames.length >= 6) return;
+    if (!file || (!productHelpMode && evidenceFrames.length >= 6)) return;
 
     try {
       const { dataUrl, quality } = await evaluateImageFile(file);
@@ -195,6 +423,23 @@ export function GuidedScanStep({
           passed: false,
           text: language === "ne" ? quality.reasonNe : quality.reasonEn,
         });
+        return;
+      }
+      if (productHelpMode) {
+        if (!(await sendLabelImageToLive(dataUrl))) {
+          setToast({
+            passed: false,
+            text: language === "ne"
+              ? "तस्बिर Live मा पठाउन सकिएन। जडान जाँचेर फेरि प्रयास गर्नुहोस्।"
+              : "Could not send the label photo to Live. Check the connection and retry.",
+          });
+          return;
+        }
+        setToast({
+          passed: true,
+          text: language === "ne" ? "लेबलको फोटो Live मा पठाइयो ✓" : "Label photo sent to Live ✓",
+        });
+        onProductLabelPanelCaptured(selectedLabelPanel);
         return;
       }
       onFrameCaptured({
@@ -227,7 +472,7 @@ export function GuidedScanStep({
 
   return (
     <div className="space-y-3.5">
-      {/* Compact Voice-Only Live Consultation Strip (Phase 4: Voice active, Camera not streamed to Gemini) */}
+      {/* Live voice and guided camera scan status */}
       <div className="rounded-2xl bg-[#0F3D2E] px-3.5 py-2.5 text-white shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2 text-xs">
@@ -306,7 +551,13 @@ export function GuidedScanStep({
                 cameraActive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
               }`}
             />
-            {language === "ne" ? "निर्देशित क्यामेरा" : "Guided Camera"}
+            {productHelpMode
+              ? language === "ne"
+                ? "विषादीको लेबल क्यामेरा"
+                : "Product label camera"
+              : language === "ne"
+                ? "निर्देशित क्यामेरा"
+                : "Guided Camera"}
           </span>
 
           <button
@@ -360,6 +611,18 @@ export function GuidedScanStep({
               <span className="rounded-full bg-black/60 px-3 py-1 text-[11px] font-bold backdrop-blur-xs">
                 {captureProgress !== null
                   ? `${copy.holdSteady} ${captureProgress}%`
+                  : productHelpMode
+                    ? language === "ne"
+                      ? selectedLabelPanel === "front"
+                        ? "प्याकेटको अगाडिको भाग देखाउनुहोस्"
+                        : selectedLabelPanel === "directions"
+                          ? "प्रयोग गर्ने तरिका देखाउनुहोस्"
+                          : "सुरक्षा निर्देशन देखाउनुहोस्"
+                      : selectedLabelPanel === "front"
+                        ? "Show the front of the packet"
+                        : selectedLabelPanel === "directions"
+                          ? "Show the directions panel"
+                          : "Show the safety panel"
                   : language === "ne"
                     ? activeGuide.labelNe
                     : activeGuide.labelEn}
@@ -417,13 +680,23 @@ export function GuidedScanStep({
             disabled={
               !cameraActive ||
               captureProgress !== null ||
-              evidenceFrames.length >= 6
+              (!productHelpMode && evidenceFrames.length >= 6)
             }
-            onClick={() => void handleGuidedCapture()}
+            onClick={() =>
+              productHelpMode
+                ? void captureProductLabelPanel(selectedLabelPanel)
+                : void handleGuidedCapture()
+            }
             className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-400 px-4 text-sm font-black text-stone-950 shadow-md transition active:scale-98 disabled:opacity-40"
           >
             <Camera className="h-4 w-4" />
-            {captureProgress !== null ? `${captureProgress}%` : copy.captureBtn}
+            {captureProgress !== null
+              ? `${captureProgress}%`
+              : productHelpMode
+                ? language === "ne"
+                  ? "लेबल फोटो खिच्नुहोस्"
+                  : "Capture label photo"
+                : copy.captureBtn}
           </button>
 
           {/* Upload Fallback Button */}
@@ -437,18 +710,24 @@ export function GuidedScanStep({
           />
           <button
             type="button"
-            disabled={evidenceFrames.length >= 6}
+            disabled={!productHelpMode && evidenceFrames.length >= 6}
             onClick={() => fileInputRef.current?.click()}
             className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-white/12 px-3.5 text-xs font-bold text-white transition active:scale-95 disabled:opacity-40"
           >
             <ImagePlus className="h-4 w-4" />
-            <span>{copy.uploadBtn}</span>
+            <span>
+              {productHelpMode
+                ? language === "ne"
+                  ? "लेबल फोटो"
+                  : "Label photo"
+                : copy.uploadBtn}
+            </span>
           </button>
         </div>
       </section>
 
       {/* Clean Horizontal Angle Chips */}
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      {!productHelpMode && <div className="flex gap-2 overflow-x-auto pb-1">
         {PILOT_CROP.guidedViews.map((view) => {
           const captured = evidenceFrames.some(
             (f) => f.requestedPart === view.id
@@ -472,7 +751,37 @@ export function GuidedScanStep({
             </button>
           );
         })}
-      </div>
+      </div>}
+
+      {productHelpMode && (
+        <div className="flex gap-2 overflow-x-auto pb-1">
+          {PRODUCT_LABEL_PANEL_IDS.map((panel) => (
+            <button
+              key={panel}
+              type="button"
+              aria-pressed={selectedLabelPanel === panel}
+              onClick={() => setSelectedLabelPanel(panel)}
+              className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-bold ${
+                selectedLabelPanel === panel
+                  ? "bg-[#0F3D2E] text-white"
+                  : "bg-white text-stone-700 ring-1 ring-stone-200"
+              }`}
+            >
+              {language === "ne"
+                ? panel === "front"
+                  ? "अगाडिको भाग"
+                  : panel === "directions"
+                    ? "प्रयोगको मात्रा"
+                    : "सुरक्षा"
+                : panel === "front"
+                  ? "Front"
+                  : panel === "directions"
+                    ? "Directions"
+                    : "Safety"}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Captured Thumbnails Strip */}
       {evidenceFrames.length > 0 && (
@@ -506,7 +815,7 @@ export function GuidedScanStep({
       {/* Next Step Button */}
       <button
         type="button"
-        onClick={onStopVisualScan}
+        onClick={handleEndScan}
         className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#C85A2B] text-base font-extrabold text-white shadow-md transition active:scale-99 hover:bg-[#B24C21]"
       >
         {copy.doneToQa}

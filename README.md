@@ -4,6 +4,7 @@ Location-aware, voice-first Nepali-English crop triage and referral assistant bu
 
 - Judge-facing overview: [docs/ROUND_2_SUBMISSION.md](./docs/ROUND_2_SUBMISSION.md)
 - Detailed product and safety proposal: [docs/PROJECT_PROPOSAL.md](./docs/PROJECT_PROPOSAL.md)
+- Current implementation and developer handoff: [DEVELOPER_HANDOFF.md](./DEVELOPER_HANDOFF.md)
 
 ## Getting Started
 
@@ -39,3 +40,14 @@ The app can be installed from a supported browser when served over HTTPS (or loc
 - `src/components/` — Client and UI components (created as UI slices are added)
 - `src/lib/server/` — Server-only utilities, research adapters, and model boundaries
 - `src/types/` — Shared TypeScript contracts between client and server
+
+## Current feature map
+
+- Location-confirmed research: weather, nearby reports, agriculture contacts, and a current Tavily administrative-area soil search (unverified references). A Nepal-specific NARC/NSSRC coordinate soil map is a promising next source, pending clarity on its usage terms, data version, and accuracy limits. Water-quality/irrigation context is not currently integrated.
+- Live crop inspection: consented voice and sampled camera stream, guided evidence capture, same-session voice Q&A after camera release, and reviewable evidence/transcript ledger.
+- Product-label help: a separate Live tool path for reading a photographed package label, searching supporting Tavily references, and calculating a same-unit mix amount only from legible label directions and the farmer's stated water volume. This path skips crop triage and PDF generation. Research-assisted verification of reported JTA/doctor rates remains unfinished.
+- Product and soil search results are not verified agronomic advice. A research source review must support product/use/rate before the app can present a farmer-reported rate as confirmed; a Tavily snippet alone is not enough.
+
+See the developer handoff for what is merged, what is only in the current local worktree, known gaps, and the next acceptance checks.
+
+**X factor:** Kheti Lens is a guided, voice-first evidence-to-adviser conversation: the farmer shows the crop, hears where to point the camera, then can show a product packet and hear its directions in the same voice experience. The app organizes what the farmer showed, said, and what local sources actually support. It is not positioned as a generic photo-diagnosis bot.

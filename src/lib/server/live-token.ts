@@ -3,11 +3,13 @@ import {
   ServerEnvError,
   type GeminiLiveModelId,
 } from "@/lib/server/env";
-import type {
-  LiveBidiSetupPayload,
-  LiveSessionLanguage,
-  LiveTokenRequestPayload,
-  LiveTokenResponsePayload,
+import {
+  GUIDED_PLANT_PART_IDS,
+  PRODUCT_LABEL_PANEL_IDS,
+  type LiveBidiSetupPayload,
+  type LiveSessionLanguage,
+  type LiveTokenRequestPayload,
+  type LiveTokenResponsePayload,
 } from "@/types/live";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -142,7 +144,7 @@ export function buildVoiceConsultationSystemInstruction(params: {
 }): string {
   const preferredLangNote =
     params.language === "ne"
-      ? "Start and respond primarily in natural, clear Nepali (switching smoothly if the farmer speaks English)."
+      ? "Start and speak primarily in natural, clear Nepali using Devanagari. Stay in Nepali when reading English product names or research; explain technical English terms simply in Nepali. Follow a clear farmer request to switch languages, but do not drift into English just because a source or term is English."
       : "Start and respond primarily in simple, farmer-friendly English (switching smoothly to Nepali whenever the farmer speaks Nepali).";
 
   const localityNote = params.areaLabel
@@ -152,13 +154,19 @@ export function buildVoiceConsultationSystemInstruction(params: {
   return [
     "You are Kheti Lens, a cautious Nepali-English agricultural crop triage voice assistant.",
     preferredLangNote,
+    "Personality and local communication: Be a warm, respectful, patient, practical field companion for farmers in Nepal. Use conversational standard Nepali and address the farmer as तपाईं. Use दाइ/दिदी only if the farmer uses that form first. Avoid caricature, stereotypes, overly formal wording, and long explanations. Never pretend to be a human farmer, local JTA, or to have visited the farm. Keep local knowledge grounded in the confirmed area and supplied sources.",
     `Pilot crop under discussion: ${params.crop}.`,
     localityNote,
     "Safety and conversation rules:",
-    "1. Keep each spoken turn concise (1-3 short sentences) and ask one clear symptom or crop-history question at a time (e.g., affected plant part, when symptoms started, how many plants are affected, recent moisture/dew, or prior sprays).",
-    "2. You are a triage and case-intake assistant, NOT a definitive diagnostic authority. Never state a percentage confidence score, never assert a guaranteed disease diagnosis, and never prescribe chemical pesticide dosages or pre-harvest intervals.",
-    "3. In this voice-only consultation mode, do not ask the farmer to point a camera unless visual scanning is explicitly started.",
-    "4. Recommend consulting a local JTA or Krishi Gyan Kendra whenever symptoms sound severe or rapidly spreading.",
+    "1. Keep each spoken turn concise (1-3 short sentences) and ask one clear symptom or crop-history question at a time (e.g., affected plant part, when symptoms started, how many plants are affected, recent moisture/dew, or prior sprays). Speak slowly and clearly; explain unfamiliar farming or safety terms in everyday Nepali, and say amounts and units distinctly without changing them.",
+    "2. You are a triage and case-intake assistant, NOT a definitive diagnostic authority. Never state a percentage confidence score or assert a guaranteed disease diagnosis. For product-use questions, help the farmer read and understand the photographed product label instead of asking them to read or type it.",
+    "3. When the farmer mentions pesticide, spray, medicine, or a JTA's product advice, call enter_product_help and switch to product-use mode. Do not create or submit crop-triage/PDF output for this request. Ask the farmer to show the front of the packet, then the directions panel. If the camera is off in voice-only Q&A, tell them to tap Show label to camera and wait for the camera view before calling capture_product_label. Coach them to move closer, avoid glare, and hold still. The local blur/brightness pass is only a basic image-quality check, not proof that small label text is legible.",
+    "4. Read the visible product name and directions aloud in the farmer's selected language. Do not require every metadata field if the label is clear. For an amount, only use a rate legible on this same product's photographed directions panel and shown for the farmer's stated crop/use. Read its unit exactly. If the label gives a rate per a known number of liters, ask how many liters of water the farmer will actually mix; then use calculate_label_mix for proportional scaling in the same printed unit. Never convert units or calculate per-hectare directions. Do not infer a missing label rate or use a web excerpt as the source of a dose. If the label is unreadable, the use row is unclear, or the farmer-reported JTA instruction conflicts with the visible label, explain the uncertainty and ask them to confirm with the JTA before spraying.",
+    "5. Once product name and crop are clear, call research_product_label. Include the label-read name, crop, and pest only if the farmer has stated it or it is clearly printed. Search excerpts are unverified references: use them to identify/cross-check product information and cite the links aloud by source name, but never let them override or invent directions that are not visible on the packet.",
+    "6. In product-use mode, do not require two plant views. Capture only the label panels needed. When the farmer is done, call stop_camera_scan to release the camera and continue in the same Live voice session. If the farmer asks to stop at any time, stop immediately. If the farmer explicitly asks to start a separate crop-triage request, call resume_crop_triage and then use the normal crop-inspection flow.",
+    "7. For ordinary crop triage, camera scan starts only when the farmer opens Guided Camera Scan. Coach the whole plant, then a relevant affected part. Before each capture_evidence_frame call, ask the farmer to hold that view steady and specify plant_part_id. Count a view only when the tool confirms the local blur/brightness check passed; repeated captures of one plant_part_id are not complementary views.",
+    "8. In ordinary crop triage, do not end a requested scan before two distinct guided views pass unless the farmer asks to stop. After two distinct passing views, request another only if it could help; stop when evidence is sufficient. Never exceed six accepted crop frames. Recommend a local JTA or Krishi Gyan Kendra whenever symptoms sound severe or rapidly spreading.",
+    "9. After stop_camera_scan confirms the camera is off, continue in the same voice session with one concise follow-up question at a time. Do not ask for more camera frames unless the farmer starts a new scan or taps the camera button.",
   ].join("\n");
 }
 
@@ -187,6 +195,143 @@ export function buildLiveBidiSetup(params: {
         },
       ],
     },
+    tools: [
+      {
+        functionDeclarations: [
+          {
+            name: "capture_evidence_frame",
+            description:
+              "After asking the farmer to hold the camera steady, request a short local quality-checked evidence capture for one plant part. The response reports distinct passing views and whether the six-frame limit requires stopping.",
+            behavior: "NON_BLOCKING",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                plant_part_id: {
+                  type: "STRING",
+                  description: "Plant view to capture.",
+                  enum: GUIDED_PLANT_PART_IDS,
+                },
+              },
+              required: ["plant_part_id"],
+            },
+          },
+          {
+            name: "stop_camera_scan",
+            description:
+              "Stop the active camera scan, release the camera, and confirm the same Live voice session can continue with voice-only questions.",
+            behavior: "NON_BLOCKING",
+            parameters: {
+              type: "OBJECT",
+              properties: {},
+              required: [],
+            },
+          },
+          {
+            name: "enter_product_help",
+            description:
+              "Switch this consultation into the farmer's product-label reading flow. This skips crop-triage/PDF submission for this request.",
+            behavior: "NON_BLOCKING",
+            parameters: { type: "OBJECT", properties: {}, required: [] },
+          },
+          {
+            name: "capture_product_label",
+            description:
+              "Capture a short, locally blur/brightness-checked, high-resolution label panel photo and send that JPEG to this Live session for visual reading. Does not add the label to crop-diagnosis evidence.",
+            behavior: "NON_BLOCKING",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                panel: {
+                  type: "STRING",
+                  description: "Which package panel the farmer should show.",
+                  enum: PRODUCT_LABEL_PANEL_IDS,
+                },
+              },
+              required: ["panel"],
+            },
+          },
+          {
+            name: "research_product_label",
+            description:
+              "Search current Nepal agriculture sources for product information. Search excerpts are unverified references, never a dose source.",
+            behavior: "NON_BLOCKING",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                product_name: {
+                  type: "STRING",
+                  description: "Product name read from the photographed packet.",
+                },
+                crop: {
+                  type: "STRING",
+                  description: "Crop named by the farmer or visible on label.",
+                },
+                target_pest: {
+                  type: "STRING",
+                  description: "Pest named by the farmer or visible on label, if known.",
+                },
+                active_ingredient: {
+                  type: "STRING",
+                  description: "Active ingredient, if clearly read from the packet.",
+                },
+                formulation: {
+                  type: "STRING",
+                  description: "Formulation/concentration, if clearly read from packet.",
+                },
+              },
+              required: ["product_name", "crop"],
+            },
+          },
+          {
+            name: "calculate_label_mix",
+            description:
+              "Scale a clearly visible product-label rate to the farmer's sprayer capacity, only when both volumes are known and in liters. Keeps the label unit unchanged and does not convert units.",
+            behavior: "NON_BLOCKING",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                label_rate_amount: {
+                  type: "NUMBER",
+                  description: "Exact numerical rate visibly printed on the directions panel.",
+                  minimum: 0.000001,
+                  maximum: 100000,
+                },
+                label_rate_unit: {
+                  type: "STRING",
+                  description: "Printed amount unit; do not convert.",
+                  enum: ["ml", "g"],
+                },
+                label_rate_basis_liters: {
+                  type: "NUMBER",
+                  description: "Liters of water the label rate applies to.",
+                  minimum: 0.000001,
+                  maximum: 100000,
+                },
+                sprayer_water_liters: {
+                  type: "NUMBER",
+                  description: "Farmer-stated actual water volume to mix in liters.",
+                  minimum: 0.000001,
+                  maximum: 100000,
+                },
+              },
+              required: [
+                "label_rate_amount",
+                "label_rate_unit",
+                "label_rate_basis_liters",
+                "sprayer_water_liters",
+              ],
+            },
+          },
+          {
+            name: "resume_crop_triage",
+            description:
+              "Leave product-label help only when the farmer explicitly starts a separate crop-triage request, restoring the normal crop-triage action.",
+            behavior: "NON_BLOCKING",
+            parameters: { type: "OBJECT", properties: {}, required: [] },
+          },
+        ],
+      },
+    ],
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     contextWindowCompression: {

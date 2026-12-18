@@ -2,12 +2,15 @@ import type { GeminiLiveModelId } from "@/lib/server/env";
 import type {
   LiveConnectionState,
   LiveSessionLanguage,
+  LiveToolCallHandler,
+  LiveToolName,
   LiveTokenResponsePayload,
 } from "@/types/live";
 
 const INPUT_SAMPLE_RATE = 16_000;
 const OUTPUT_SAMPLE_RATE = 24_000;
 const MAX_AUTO_RECONNECT_ATTEMPTS = 2;
+const MIN_VIDEO_FRAME_INTERVAL_MS = 1_000;
 
 const MIC_PCM_WORKLET_SOURCE = `
 class KhetiLensMicPcmProcessor extends AudioWorkletProcessor {
@@ -76,6 +79,7 @@ export interface LiveVoiceClientCallbacks {
   onTranscriptChunk?: (speaker: "farmer" | "assistant", chunkText: string) => void;
   onTurnBoundary?: () => void;
   onInterrupted?: () => void;
+  onToolCall?: LiveToolCallHandler;
 }
 
 export interface LiveVoiceConnectParams {
@@ -427,6 +431,7 @@ export class LiveVoiceSessionClient {
   private reconnectAttempts = 0;
   private lastConnectParams: LiveVoiceConnectParams | null = null;
   private pendingContextSummaries: string[] = [];
+  private lastVideoFrameAt = 0;
 
   private hasSentGreetingForCurrentRun = false;
 
@@ -502,6 +507,29 @@ export class LiveVoiceSessionClient {
     return true;
   }
 
+  public sendVideoFrame(jpegDataUrl: string): boolean {
+    const match = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(jpegDataUrl);
+    const now = Date.now();
+    if (
+      !match ||
+      !this.isReadyToSend() ||
+      now - this.lastVideoFrameAt < MIN_VIDEO_FRAME_INTERVAL_MS
+    ) {
+      return false;
+    }
+
+    this.sendJson({
+      realtimeInput: {
+        video: {
+          data: match[1],
+          mimeType: "image/jpeg",
+        },
+      },
+    });
+    this.lastVideoFrameAt = now;
+    return true;
+  }
+
   /**
    * Injects concise source-labeled local research context without interrupting active speech.
    */
@@ -533,6 +561,7 @@ export class LiveVoiceSessionClient {
     this.intentionalClose = true;
     this.setupComplete = false;
     this.pendingContextSummaries = [];
+    this.lastVideoFrameAt = 0;
 
     if (this.ws) {
       const activeSocket = this.ws;
@@ -770,8 +799,8 @@ export class LiveVoiceSessionClient {
         this.hasSentGreetingForCurrentRun = true;
         const greetingPrompt =
           this.lastConnectParams.language === "ne"
-            ? "नमस्कार भन्दै १ छोटो वाक्यमा किसानलाई स्वागत गर्नुहोस् र गोलभेडा बालीमा के समस्या देखियो भनेर सोध्नुहोस्।"
-            : "Greet the farmer warmly in one short sentence as Kheti Lens and ask what symptoms they are noticing on their tomato crop.";
+            ? "प्राकृतिक र आत्मीय नेपालीमा छोटो अभिवादन गर्नुहोस्, आफूलाई खेती लेन्स भनेर चिनाउनुहोस्, र उहाँको बालीमा के समस्या देखिएको छ भनेर एउटा सरल प्रश्न सोध्नुहोस्।"
+            : "Greet the farmer warmly in one short sentence as Kheti Lens and ask what symptoms they are noticing on their crop.";
         this.sendJson({
           realtimeInput: {
             text: greetingPrompt,
@@ -803,6 +832,51 @@ export class LiveVoiceSessionClient {
 
     if (isRecord(parsed.serverContent)) {
       this.processServerContent(parsed.serverContent);
+    }
+
+    if (isRecord(parsed.toolCall)) {
+      void this.processToolCall(parsed.toolCall);
+    }
+  }
+
+  private async processToolCall(toolCall: Record<string, unknown>): Promise<void> {
+    if (!Array.isArray(toolCall.functionCalls)) return;
+
+    const functionResponses: Array<{
+      id?: string;
+      name: string;
+      response: Record<string, unknown>;
+    }> = [];
+
+    for (const call of toolCall.functionCalls) {
+      if (!isRecord(call) || typeof call.name !== "string") continue;
+      const callId = typeof call.id === "string" ? call.id : undefined;
+      const args = isRecord(call.args) ? call.args : {};
+      let response: Record<string, unknown>;
+
+      try {
+        response = this.callbacks.onToolCall
+          ? await this.callbacks.onToolCall(call.name as LiveToolName, args)
+          : { ok: false, error: "Camera scan controls are unavailable." };
+      } catch (error) {
+        response = {
+          ok: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "Camera tool action failed.",
+        };
+      }
+
+      functionResponses.push({
+        ...(callId ? { id: callId } : {}),
+        name: call.name,
+        response,
+      });
+    }
+
+    if (functionResponses.length > 0) {
+      this.sendJson({ toolResponse: { functionResponses } });
     }
   }
 

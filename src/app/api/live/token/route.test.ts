@@ -53,6 +53,50 @@ describe("provisionLiveEphemeralToken", () => {
     expect(sentBody.bidiGenerateContentSetup.generationConfig).toEqual({
       responseModalities: ["AUDIO"],
     });
+    const declarations =
+      sentBody.bidiGenerateContentSetup.tools[0].functionDeclarations;
+    expect(declarations.map((tool: { name: string }) => tool.name)).toEqual([
+      "capture_evidence_frame",
+      "stop_camera_scan",
+      "enter_product_help",
+      "capture_product_label",
+      "research_product_label",
+      "calculate_label_mix",
+      "resume_crop_triage",
+    ]);
+    expect(declarations[0].parameters.properties.plant_part_id.enum).toEqual([
+      "whole_plant",
+      "leaf_upper",
+      "leaf_underside",
+      "stem_crown",
+    ]);
+    const labelCapture = declarations.find(
+      (tool: { name: string }) => tool.name === "capture_product_label"
+    );
+    expect(labelCapture.parameters.properties.panel.enum).toEqual([
+      "front",
+      "directions",
+      "safety",
+    ]);
+    const mixCalculator = declarations.find(
+      (tool: { name: string }) => tool.name === "calculate_label_mix"
+    );
+    expect(mixCalculator.parameters.required).toEqual([
+      "label_rate_amount",
+      "label_rate_unit",
+      "label_rate_basis_liters",
+      "sprayer_water_liters",
+    ]);
+    const liveInstruction =
+      sentBody.bidiGenerateContentSetup.systemInstruction.parts[0].text;
+    expect(liveInstruction).toContain("two distinct guided views");
+    expect(liveInstruction).toContain("Never exceed six accepted crop frames");
+    expect(liveInstruction).toContain("same voice session");
+    expect(liveInstruction).toContain("photographed product label");
+    expect(liveInstruction).toContain("Do not create or submit crop-triage/PDF output");
+    expect(liveInstruction).toContain("unverified references");
+    expect(liveInstruction).toContain("use calculate_label_mix");
+    expect(liveInstruction).toContain("ask how many liters of water");
     expect(sentBody.bidiGenerateContentSetup).not.toHaveProperty(
       "thinkingConfig"
     );
