@@ -127,8 +127,87 @@ export interface FinalTriageOptions {
 }
 
 type FinalTriageOutcome =
-  | { ok: true; report: FinalTriageReport }
+  | {
+      ok: true;
+      report: FinalTriageReport;
+      experimentalAgriNet: ExperimentalAgriNetResult;
+    }
   | { ok: false; code: string; message: string; status: number };
+
+export interface ExperimentalAgriNetResult {
+  label: "Experimental AgriNet scores (unlabeled; not a diagnosis)";
+  status: "available" | "unavailable" | "not_configured";
+  scores: number[] | null;
+}
+
+const AGRINET_TIMEOUT_MS = 8_000;
+const AGRINET_LABEL =
+  "Experimental AgriNet scores (unlabeled; not a diagnosis)" as const;
+
+function readAgriNetScores(value: unknown): number[] | null {
+  const scores = Array.isArray(value)
+    ? value
+    : isRecord(value) && Array.isArray(value.scores)
+      ? value.scores
+      : isRecord(value) && Array.isArray(value.predictions)
+        ? value.predictions.flatMap((item) =>
+            Array.isArray(item) ? item : [item]
+          )
+        : null;
+  if (!scores || scores.length === 0 || scores.some((score) =>
+    typeof score !== "number" || !Number.isFinite(score)
+  )) {
+    return null;
+  }
+  return scores as number[];
+}
+
+async function runExperimentalAgriNet(
+  frame: FinalTriageFrameInput,
+  fetchImpl: typeof fetch,
+  env: Record<string, string | undefined>
+): Promise<ExperimentalAgriNetResult> {
+  const endpoint = env.AGRINET_PREDICT_URL?.trim();
+  if (!endpoint) {
+    return { label: AGRINET_LABEL, status: "not_configured", scores: null };
+  }
+
+  let url: URL;
+  try {
+    url = new URL(endpoint);
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+      throw new Error("Unsupported protocol");
+    }
+  } catch {
+    console.warn("[final-triage] Experimental AgriNet URL is invalid.");
+    return { label: AGRINET_LABEL, status: "unavailable", scores: null };
+  }
+
+  try {
+    const imageBytes = Buffer.from(parseDataUrl(frame.dataUrl), "base64");
+    const form = new FormData();
+    form.append("file", new Blob([imageBytes], { type: "image/jpeg" }), "crop.jpg");
+    const response = await fetchImpl(url, {
+      method: "POST",
+      body: form,
+      cache: "no-store",
+      signal: AbortSignal.timeout(AGRINET_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      console.warn(`[final-triage] Experimental AgriNet returned HTTP ${response.status}.`);
+      return { label: AGRINET_LABEL, status: "unavailable", scores: null };
+    }
+    const scores = readAgriNetScores(await response.json());
+    if (!scores) {
+      console.warn("[final-triage] Experimental AgriNet returned no numeric scores.");
+      return { label: AGRINET_LABEL, status: "unavailable", scores: null };
+    }
+    return { label: AGRINET_LABEL, status: "available", scores };
+  } catch {
+    console.warn("[final-triage] Experimental AgriNet could not be reached or parsed.");
+    return { label: AGRINET_LABEL, status: "unavailable", scores: null };
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -561,7 +640,15 @@ export async function runFinalTriage(
   options: FinalTriageOptions = {}
 ): Promise<FinalTriageOutcome> {
   if (request.frames.length === 0) {
-    return { ok: true, report: buildInsufficientEvidenceReport(request.language) };
+    return {
+      ok: true,
+      report: buildInsufficientEvidenceReport(request.language),
+      experimentalAgriNet: {
+        label: AGRINET_LABEL,
+        status: "not_configured",
+        scores: null,
+      },
+    };
   }
 
   let config;
@@ -678,7 +765,12 @@ export async function runFinalTriage(
             ),
             model_used: model,
           };
-          return { ok: true, report };
+          const experimentalAgriNet = await runExperimentalAgriNet(
+            request.frames[0],
+            fetchImpl,
+            options.env ?? process.env
+          );
+          return { ok: true, report, experimentalAgriNet };
         } catch {
           sawInvalidOutput = true;
           // Output validation is model-behavior bound rather than key-quota bound;

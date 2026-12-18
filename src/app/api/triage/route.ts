@@ -56,7 +56,10 @@ export async function POST(request: Request) {
   }
 
   return NextResponse.json(
-    { report: outcome.report },
+    {
+      report: outcome.report,
+      experimental_agri_net: outcome.experimentalAgriNet,
+    },
     { status: 200, headers: NO_STORE_HEADERS }
   );
 }
