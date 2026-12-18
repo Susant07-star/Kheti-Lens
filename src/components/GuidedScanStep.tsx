@@ -5,7 +5,6 @@ import {
   AlertCircle,
   ArrowRight,
   Camera,
-  Check,
   Gauge,
   ImagePlus,
   Loader2,
@@ -725,33 +724,6 @@ export function GuidedScanStep({
           </button>
         </div>
       </section>
-
-      {/* Clean Horizontal Angle Chips */}
-      {!productHelpMode && <div className="flex gap-2 overflow-x-auto pb-1">
-        {GUIDED_PLANT_VIEWS.map((view) => {
-          const captured = evidenceFrames.some(
-            (f) => f.requestedPart === view.id
-          );
-          const selected = selectedGuideId === view.id;
-          return (
-            <button
-              key={view.id}
-              type="button"
-              onClick={() => setSelectedGuideId(view.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
-                selected
-                  ? "bg-[#0F3D2E] text-white shadow-xs"
-                  : captured
-                    ? "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200"
-                    : "bg-white text-stone-700 ring-1 ring-stone-200"
-              }`}
-            >
-              {captured && <Check className="h-3.5 w-3.5 text-emerald-500" />}
-              {language === "ne" ? view.labelNe : view.labelEn}
-            </button>
-          );
-        })}
-      </div>}
 
       {productHelpMode && (
         <div className="flex gap-2 overflow-x-auto pb-1">

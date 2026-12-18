@@ -153,6 +153,8 @@ describe("provisionLiveEphemeralToken", () => {
     expect(body1.bidiGenerateContentSetup.model).toBe("models/gemini-4-live");
     const liveInstruction =
       body1.bidiGenerateContentSetup.systemInstruction.parts[0].text;
+    expect(liveInstruction).toContain("Start every conversation in natural, clear Nepali");
+    expect(liveInstruction).toContain("use English only when the farmer speaks English");
     expect(liveInstruction).toContain("Begin by asking which crop the farmer is growing");
     expect(liveInstruction).not.toContain("Pilot crop under discussion: Tomato");
     expect(body2.bidiGenerateContentSetup.model).toBe("models/gemini-4-live");

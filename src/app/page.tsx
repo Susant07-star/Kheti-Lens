@@ -97,6 +97,7 @@ export default function KhetiLensApp() {
   const [agricultureContactsLoading, setAgricultureContactsLoading] =
     useState(false);
   const agricultureContactsRequestId = useRef(0);
+  const agricultureContactsAreaKey = useRef<string | null>(null);
   const [lowBandwidth, setLowBandwidth] = useState(false);
   const [micMuted, setMicMuted] = useState(false);
   const [liveState, setLiveState] = useState<LiveConnectionState>("idle");
@@ -344,8 +345,15 @@ export default function KhetiLensApp() {
   const fetchAgricultureContactsForArea = useCallback(
     async (areaToQuery: UiConfirmedArea) => {
       const requestId = ++agricultureContactsRequestId.current;
+      const areaKey = [
+        areaToQuery.district?.trim() ?? "",
+        areaToQuery.municipality?.trim() ?? "",
+      ].join("|");
+      if (agricultureContactsAreaKey.current !== areaKey) {
+        agricultureContactsAreaKey.current = areaKey;
+        setAgricultureContactsEnvelope(null);
+      }
       setAgricultureContactsLoading(true);
-      setAgricultureContactsEnvelope(null);
       try {
         const res = await fetch("/api/research/contacts", {
           method: "POST",
