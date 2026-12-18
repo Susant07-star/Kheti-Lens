@@ -102,7 +102,9 @@ describe("provisionLiveEphemeralToken", () => {
     ]);
     const liveInstruction =
       sentBody.bidiGenerateContentSetup.systemInstruction.parts[0].text;
-    expect(liveInstruction).toContain("two distinct guided views");
+    expect(liveInstruction).toContain("treat that as a request to take a photo");
+    expect(liveInstruction).toContain("A single clear affected-leaf photo is enough");
+    expect(liveInstruction).not.toContain("two distinct guided views");
     expect(liveInstruction).toContain("Never exceed six accepted crop frames");
     expect(liveInstruction).toContain("same voice session");
     expect(liveInstruction).toContain("photographed product label");
