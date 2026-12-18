@@ -188,6 +188,21 @@ export function AccountAccessGate({
     }
   }
 
+  async function signInWithGoogle() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const { error } = await getSupabaseBrowserClient().auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: `${window.location.origin}/auth/callback` },
+      });
+      if (error) throw error;
+    } catch {
+      setNotice("We could not start Google sign-in. Try again or use email and password.");
+      setBusy(false);
+    }
+  }
+
   function chooseAuthMode(mode: "sign_in" | "sign_up") {
     setAuthMode(mode);
     setPassword("");
@@ -325,6 +340,20 @@ export function AccountAccessGate({
               {busy ? (authMode === "sign_up" ? "Creating account…" : "Signing in…") : (authMode === "sign_up" ? "Create account" : "Sign in")}
             </button>
           </form>
+          <div className="my-5 flex items-center gap-3 text-xs text-stone-500" aria-hidden="true">
+            <span className="h-px flex-1 bg-stone-200" />
+            <span>or</span>
+            <span className="h-px flex-1 bg-stone-200" />
+          </div>
+          <button
+            type="button"
+            onClick={() => void signInWithGoogle()}
+            disabled={busy}
+            className="flex min-h-12 w-full items-center justify-center gap-2.5 rounded-lg border border-stone-300 bg-white px-4 py-3 text-sm font-semibold text-stone-800 transition-colors hover:bg-stone-50 disabled:cursor-wait disabled:opacity-60"
+          >
+            <span aria-hidden="true" className="text-lg font-bold text-[#4285F4]">G</span>
+            Continue with Google
+          </button>
         </>}
         {state.status === "check_email" && (
           <div className="mt-6 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950" role="status">
