@@ -45,7 +45,8 @@ interface VoiceQaLedgerStepProps {
   onSendLiveText: (message: string) => boolean;
   onToggleMute: () => void;
   onFarmerNotesChange: (val: string) => void;
-  onAddFarmerFact: (factText: string) => void;
+  onAddFarmerFact: (factText: string) => string;
+  onRemoveFarmerFact: (entryId: string) => void;
   onEditTranscriptTurn: (turnId: string, updatedText: string) => void;
   onDeleteFrame: (frameId: string) => void;
   onCancelCase: () => void;
@@ -81,6 +82,7 @@ export function VoiceQaLedgerStep({
   onToggleMute,
   onFarmerNotesChange,
   onAddFarmerFact,
+  onRemoveFarmerFact,
   onEditTranscriptTurn,
   onDeleteFrame,
   onCancelCase,
@@ -88,7 +90,9 @@ export function VoiceQaLedgerStep({
   onOpenProductLabelCamera,
 }: VoiceQaLedgerStepProps) {
   const copy = t(language);
-  const [selectedChips, setSelectedChips] = useState<string[]>([]);
+  const [selectedChipLedgerIds, setSelectedChipLedgerIds] = useState<
+    Record<string, string>
+  >({});
   const [showLog, setShowLog] = useState(true);
   const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState("");
@@ -101,9 +105,19 @@ export function VoiceQaLedgerStep({
   const isConnected = liveState === "connected";
 
   const toggleChip = (chip: (typeof SYMPTOM_CHIPS)[number]) => {
-    if (selectedChips.includes(chip.id)) return;
-    setSelectedChips((prev) => [...prev, chip.id]);
-    onAddFarmerFact(chip.en);
+    const entryId = selectedChipLedgerIds[chip.id];
+    if (entryId) {
+      onRemoveFarmerFact(entryId);
+      setSelectedChipLedgerIds((prev) => {
+        const next = { ...prev };
+        delete next[chip.id];
+        return next;
+      });
+      return;
+    }
+
+    const newEntryId = onAddFarmerFact(chip.en);
+    setSelectedChipLedgerIds((prev) => ({ ...prev, [chip.id]: newEntryId }));
   };
 
   const handleSendTextSubmit = () => {
@@ -281,7 +295,7 @@ export function VoiceQaLedgerStep({
 
         <div className="mt-2.5 flex flex-wrap gap-2">
           {SYMPTOM_CHIPS.map((chip) => {
-            const active = selectedChips.includes(chip.id);
+            const active = Boolean(selectedChipLedgerIds[chip.id]);
             return (
               <button
                 key={chip.id}
