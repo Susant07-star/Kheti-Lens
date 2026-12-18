@@ -123,7 +123,7 @@ If bandwidth weakens but remains usable, keep Live voice when possible and reduc
 
 ```mermaid
 flowchart TD
-    A["Open app"] --> B["Create Supabase anonymous session"]
+    A["Open app"] --> B["Verified email link + named farmer profile"]
     B --> C{"Confirm growing area"}
     C -->|"GPS permission and farmer confirmation"| D["Use precise coordinates for this request"]
     C -->|"Manual selection"| E["Select district, municipality, ward/locality"]
@@ -182,6 +182,13 @@ flowchart TD
     J -->|"POSSIBLE_ISSUE + LOW_MEDIUM"| B1["Branch B: IPM, reviewed monitoring plan, red flags, Summary PDF"]
     J -->|"HEALTHY_OR_NO_ISSUE_VISIBLE"| H["Reassure; no invented diagnosis"]
     J -->|"NEED_CLEARER_IMAGE"| I["Ask for another guided clear view"]
+    A1 --> HANDOFF{"Farmer chooses a verified partner and consents?"}
+    B1 --> HANDOFF
+    H --> HANDOFF
+    HANDOFF -->|"Yes"| CASE["Create private ticket + share Summary PDF"]
+    CASE --> ADVISER["Assigned adviser replies and approves report"]
+    ADVISER --> HISTORY["Farmer sees ticket-specific history and approved advice"]
+    HANDOFF -->|"No"| LOCAL["Keep Summary PDF with farmer"]
     V --> L
     V --> X0["Set local-context status to unavailable"]
     X0 --> U
@@ -190,7 +197,7 @@ flowchart TD
 ### ASCII user-flow diagram
 
 ```text
-[Open app] -> [Supabase anonymous session; no signup]
+[Open app] -> [Verified email link + named farmer profile]
                      |
                      v
           [Confirm farm growing area]
@@ -280,7 +287,7 @@ The assistant is a **triage and referral tool**, not a definitive diagnostic aut
 | Server boundary | Next.js server routes issue short-lived Gemini Live tokens, run research/triage, and keep Gemini/Supabase service credentials off the client |
 | Geographic context | GPS with explicit consent and confirmation, or mandatory district/municipality/ward selection; show the confirmed location on a compact map and label manual representative points as approximate area-level locations |
 | Weather source | Open-Meteo current conditions and 14-day forecast; label the provider/model time and area resolution. Elevation is location metadata, not weather telemetry |
-| Backend | Supabase Anonymous Auth and PostgreSQL with RLS; PostGIS `get_nearby_outbreaks` returns coarse aggregates; Storage is consent-based |
+| Backend | Supabase email Auth and PostgreSQL with RLS; PostGIS `get_nearby_outbreaks` returns coarse aggregates; private case Storage is written only after explicit partner-sharing consent |
 | PDF | `jsPDF` generates a lightweight, English-only local Summary PDF from validated triage and cited context; Nepali remains available in the UI and voice readout |
 | Referral actions | Verified contact records plus user-triggered native `tel:` and prefilled `sms:` intents; include copy fallbacks |
 | Map UI | A compact Leaflet map of the farmer-confirmed location is in scope; distinguish precise GPS from approximate administrative-area markers. Do not add outbreak layers or broad map analytics |
@@ -289,9 +296,9 @@ The assistant is a **triage and referral tool**, not a definitive diagnostic aut
 | Optional session video | Local-only recording may be added as a secondary feature with separate explicit consent, device/storage checks, review, and delete controls; never required for triage or uploaded by default |
 | Runtime validation | TypeScript types and runtime schema validation before rendering, branching, or generating the PDF |
 
-Supabase is the app backend for anonymous identity, user-scoped case records, and PostGIS queries; it is not the Gemini media-processing service. Next.js server routes keep model credentials private and issue ephemeral Live tokens. The browser sends consented Live media to Gemini, while IndexedDB keeps offline selected evidence local. Uploading photos, PDF reports, or precise location to Supabase requires separate consent.
+Supabase is the app backend for verified-email account access, consented partner cases, and PostGIS queries; it is not the Gemini media-processing service. Next.js server routes keep model credentials private and issue ephemeral Live tokens. The browser sends consented Live media to Gemini, while IndexedDB keeps offline selected evidence local. A farmer-share action persists the identity and coarse case details and uploads the generated Summary PDF to the selected partner's private case; precise GPS is excluded from the shared area and PDF.
 
-This section describes the target architecture and product behavior; it does not mean every listed feature is implemented. See [DEVELOPER_HANDOFF.md](../DEVELOPER_HANDOFF.md) for the current code map and remaining work. The current branch implements the guided Live flow, source-labeled context ledger, and Phase 7 final structured triage route/result screen. The server route and mocked failure/schema cases pass local checks, but the production Gemini request still needs a live-credential smoke test and agriculture-adviser review. Phase 8 reviewed guidance/referral and Phase 9 PDF generation remain unconnected. Precise GPS and cloud file storage are optional. If a source or model fails, show a clear unavailable/retry state and never fabricate localized claims.
+This section describes target behavior and code status separately. See [DEVELOPER_HANDOFF.md](../DEVELOPER_HANDOFF.md) for the current code map and remaining work. The current branch includes the guided Live flow, source-labeled context ledger, final triage, and Summary PDF. It also now includes verified-email roles, admin approval, a consented partner ticket, private PDF access, case-specific messages, and an adviser-approved response flow; these require applying migration 003 and passing role-based Supabase acceptance checks before they are called demo-ready. A reopened ticket displays the approved response and explicit medication decision without AI-generated interpretation. Ticket-scoped AI Q&A and case-event push alerts are not implemented; the existing weather/alert web-push path is separate. Sharing withdrawal and retention/deletion controls remain unimplemented. Live credentials and agriculture-adviser review are still needed. If a source or model fails, show a clear unavailable/retry state and never fabricate localized claims.
 
 ### Model access, explicit fallbacks, and credentials
 
@@ -329,7 +336,7 @@ The validated triage contract includes: canonical `triage_state`; nullable `seve
 - **Build the Summary PDF:** Generate an English-only PDF on-device with `jsPDF` after validated triage. Include captured symptom views, confirmed locality and geographic resolution, sourced microclimate/alert context, triage findings and uncertainty, approved action/monitoring plan, and verified referral. Render only approved English report fields, not raw Nepali transcript text. Keep Nepali in the UI and voice readout; do not render Devanagari through the jsPDF path. If Nepali PDF output is added later, first select and test a shaping-capable rendering path with conjuncts and vowel marks. Exclude full video and exact GPS by default; do not upload without separate consent.
 - **Make contact actions user-controlled:** Use a verified contact only. `tel:` opens the native dialer; `sms:` opens a prefilled draft that the farmer reviews and sends. URL-encode the body and offer copy/share fallbacks.
 - **Validate model output:** Enforce the JSON shape at the API boundary, validate it against the app's runtime schema, and show an explicit retry state when output is invalid. A JSON schema constrains format, not factual accuracy.
-- **Protect cloud data:** Enable RLS for every exposed Supabase table and storage bucket; scope user-owned scans to the anonymous `auth.uid()` and keep service-role credentials server-side. Anonymous Auth is not durable identity.
+- **Protect cloud data:** Enable RLS for every exposed Supabase table and storage bucket; limit cases to the farmer and active assigned organization members; keep service-role credentials server-side. Provision platform admins out of band. A verified email is an account credential, not legal identity.
 
 ### Data boundary
 
@@ -338,7 +345,8 @@ The validated triage contract includes: canonical `triage_state`; nullable `seve
 | Live consultation media | Camera preview and microphone access are permission-based | Streamed camera frames (no more than 1 FPS) and microphone audio are transmitted to Gemini for processing during a consented consultation |
 | Offline evidence | Up to two farmer-selected photos and a short voice/text note are saved locally; the case is marked pending | Submit selected evidence for AI review only when the farmer chooses to do so after reconnecting; cloud storage requires separate consent |
 | Guided evidence frames | Up to six frames pass local quality checks and are held temporarily for the current case | Sent to the final AI assessment only after the user has consented to that processing; no Supabase upload without separate storage consent |
-| Summary PDF | Generated locally from validated findings and source-labeled context | Upload only with separate cloud-storage consent |
+| Summary PDF | Generated on request from validated findings and source-labeled context | Remains local unless the farmer explicitly chooses a partner handoff; the private case PDF is readable only by the farmer and that partner's active members |
+| Shared crop case | Farmer reviews the partner, shared fields, and consent before sending | Persist ticket code, farmer name/verified email, coarse confirmed area, validated report, and PDF under RLS; no exact GPS; generic in-app notifications |
 | Location | Use the confirmed area for current research; exact coordinates only for a consented query | Persist only the minimum area detail with separate consent; do not retain precise GPS by default |
 | Optional session recording | Local only, separate opt-in (including whether to include audio), review/delete before sharing | Never automatically uploaded; not required for triage |
 | Full offline video | Not recorded as part of the fallback | Never upload to Gemini or Supabase |
@@ -350,7 +358,8 @@ The validated triage contract includes: canonical `triage_state`; nullable `seve
 - **Required geographic context:** Require a farmer-confirmed local area at the finest reliable level (ward/locality where supported; otherwise district and municipality) for location-aware triage. Exact GPS is optional, separately permissioned, and confirmed before use. Manual areas may map to a sourced representative point/elevation for area-level weather lookup, but not to a farm-centered 5 km query. If the farmer provides no area, allow visual-only triage, mark local context unavailable, and make no localized claims.
 - **Local conditions:** Retrieve source-labeled weather for the confirmed area when available, and show its source, retrieval time, and geographic resolution. Treat weather as context, never proof of a disease. Use nearby crop reports only when real, consented, recent, and reliable; otherwise explicitly show that no verified nearby signal is available. Calculate a true 5 km radius only from farmer-consented precise coordinates for that request; a municipality's representative point is not the farmer's location. Do not retain exact coordinates by default or seed synthetic reports as live evidence.
 - **Deferred geographic features:** Broad outbreak map layers and PostGIS analytics are outside the core demo. A compact map showing the farmer-confirmed location is core; office markers require a reliable sourced location. The focused source-labeled context pipeline and consent-correct nearby query are core. Expose only coarse aggregates.
-- **Storage retention:** If cloud storage is added, define a short retention period, provide deletion, and document access. Do not treat anonymous user IDs as proof of identity.
+- **Case identity and access:** Email magic-link confirmation identifies an account credential, not a person's legal identity. A farmer explicitly selects a verified partner and consents before their name, verified email, coarse confirmed area, report, and PDF enter that partner's case queue. RLS scopes cases to the farmer and active members of that partner; adviser reports remain private until the adviser approves them. The case loop is implemented in code but needs the Supabase migration and role-based acceptance checks before a live pilot. No AI-generated adviser report is sent.
+- **Storage retention:** The private case bucket and participant access policies are present in migration 003. Retention/deletion controls and withdrawal after sharing are not implemented; use only with informed demo participants until those policies are agreed and built. Do not treat email verification as legal identity or a mobile contact method.
 
 ## 6. 36-hour build scope
 
@@ -358,7 +367,7 @@ The official rules allow pre-event brainstorming, research, tool installation, a
 
 ### Must demonstrate: one trustworthy vertical slice
 
-1. Zero-signup start with Supabase Anonymous Auth, then a confirmed GPS area (separate permission and explicit confirmation) or manual district + municipality/ward selection. Show the confirmed location on a compact map; identify a manual representative point as approximate.
+1. Email magic-link sign-in and a named farmer profile, then a confirmed GPS area (separate permission and explicit confirmation) or manual district + municipality/ward selection. Adviser and organization accounts remain pending until an administrator verifies and assigns them. Show the confirmed location on a compact map; identify a manual representative point as approximate. Email is an account credential, not verified legal identity.
 2. Background research that runs alongside Live: Open-Meteo current/14-day weather context, PostGIS recent nearby aggregates with correct 5 km consent semantics, Gemini Search-grounded crop/area alerts, source-checked nearby JTA/Krishi Gyan Kendra contacts, and unverified Tavily soil references queried by administrative area. Show each source's time, geographic resolution, verification status, and unavailable/stale state. Soil lookup is not a field measurement or a fertilizer recommendation.
 3. A Nepali-English live inspection for one adviser-selected crop, including targeted camera coaching, quality-gated evidence capture, and frame-send status. At the end of the visual scan, stop video and release the camera while keeping the microphone and same Live session active for voice-only questions; synchronize a farmer-triggered stop to Live using a non-interrupting client-content update.
 4. On a prompted hold-steady view, automatically capture a candidate from a short local camera-frame window, filter obvious blur/brightness failures, and retry when no candidate passes. Keep at most six passing evidence frames temporarily for the session; farmers do not need to click a shutter or select each frame.
@@ -369,11 +378,12 @@ The official rules allow pre-event brainstorming, research, tool installation, a
 9. A downloadable lightweight **English Summary PDF** generated with jsPDF, containing captured symptom views, confirmed-area context, sources/timestamps, findings, and action plan. Nepali remains available in the UI and voice readout. No full-video/ZIP bundle in the primary flow.
 10. A weak/offline fallback that reduces frame size/cadence while keeping voice where possible; fully offline, save up to two selected photos plus a short voice/text note locally, mark pending, and ask before asynchronous review after reconnect.
 11. A clear privacy explanation: Live media and final evidence are AI-processed with consent; exact location, cloud storage, and optional local video recording are separate choices.
+12. The current code also includes a consented JTA handoff: a signed-in farmer can select an active verified partner in the confirmed district/municipality, create a unique ticket, and share the farmer identity, report, coarse area, and private PDF. The partner can message the farmer and explicitly approve a written response; the farmer sees only approved advice in that ticket's history. **This slice is implemented but still needs Supabase setup and role-based acceptance checks before it is presented as a working demo.** Reopened-ticket AI Q&A and case-event push alerts are not implemented; existing weather/alert web-push is separate. Sharing withdrawal and retention/deletion controls are also not implemented.
 
 ### Defer until the vertical slice works
 
 - Broad outbreak map layers and analytics beyond the focused nearby aggregate query; the simple confirmed-location map is part of the core flow.
-- Persistent cloud case history, cloud photo/PDF storage, seven-day image comparison, and full offline video recording.
+- AI Q&A grounded in a specific ticket's approved adviser report, case-event push alerts, sharing withdrawal, case deletion/retention controls, seven-day image comparison, and full offline video recording.
 - Optional online session-video recording/export if it threatens the guided triage, PDF, or reliable handoff flow.
 - Additional crops, multilingual expansion beyond the pilot language pair, and advanced sensor integrations.
 
@@ -389,7 +399,9 @@ The official rules allow pre-event brainstorming, research, tool installation, a
 
 ## 7. Success criteria for the demo
 
-- A first-time user can start a scan without an email/password form.
+- A first-time farmer can access the app through a verified email magic link and a named profile; adviser and organization accounts cannot access cases until an admin approves and assigns them.
+- A farmer can share a ticket only after selecting a verified partner and consenting; the ticket shows a unique code, farmer contact details to the selected partner, private PDF, and isolated case messages.
+- An assigned adviser can write and explicitly approve a response; the farmer sees only approved reports and the JTA-entered medication decision. No treatment is inferred while waiting, and the reopened ticket does not claim to offer AI Q&A yet.
 - The flow can decline to diagnose an unclear or non-plant image.
 - Healthy-looking input does not produce a disease diagnosis or chemical treatment.
 - A prompted capture window rejects obviously blurry/dark frames, retries rather than saving a failed frame, and keeps only a bounded set of passing evidence.
@@ -420,16 +432,16 @@ Do not claim diagnostic accuracy, pesticide savings, yield improvement, or disea
 | Reusing session frames surprises the farmer | Disclose final-review reuse before the session; keep evidence temporary and provide inspect/delete/cancel controls |
 | Voice readout drifts from final assessment | Generate UI/PDF from validated JSON; have Live read only approved localized fields and route critical advice through reviewed text |
 | JTA workload/access claims lack evidence | Treat service access and turnaround as pilot questions; verify locally before making numerical claims |
-| Sensitive location/image data is over-collected | Require only a coarse confirmed area for location-aware triage; make GPS optional, minimize retention, apply RLS if cloud storage is used, and expose only coarse aggregates |
+| Sensitive location/image data is over-collected | Require only a coarse confirmed area for location-aware triage; make GPS optional, minimize retention, use RLS for shared case data, and expose only coarse aggregates |
 | Location or weather data is inaccurate or misleading | Display source, timestamp, and geographic resolution; state when data is unavailable; never equate weather or nearby counts with diagnosis |
 | Demo contacts or outbreak reports appear real | Verify contacts and use only reliable, consented reports; never present synthetic records as live outbreak evidence |
-| Team overcommits in 36 hours | Keep one crop and a small set of reviewed content; implement the location/context pipeline, compact confirmed-location map, and PDF as core, while deferring broad map analytics, cloud history, full recording, and multi-week historical comparisons |
+| Team overcommits in 36 hours | Keep one crop and a small set of reviewed content; implement the location/context pipeline, compact confirmed-location map, and PDF as core. Treat the new partner handoff as an optional slice until Supabase role checks pass; defer AI case Q&A, push alerts, retention/deletion, broad map analytics, full recording, and multi-week historical comparisons |
 
 ## 9. Round 2 positioning
 
 **Innovation:** Kheti Lens turns a live field walk into a structured crop case. It coaches a farmer through targeted inspection, automatically captures quality-gated evidence when the farmer holds the requested view, records spoken context, and combines those with confirmed-area research. It then returns uncertainty-aware triage, reviewed next steps, and a portable JTA handoff—not just an image label or open-ended live chat.
 
-**Feasibility:** A focused 36-hour pilot can support one crop, one locality workflow with a compact confirmed-location map, a bounded research pipeline with source-checked local agriculture contacts, a live guided inspection, a simple local image-quality gate, up to six temporary evidence frames, one validated final assessment, an English-only jsPDF summary, and verified or clearly generic referral. The sharpness check is a capture aid—not a disease detector. Broad map analytics, cloud history, and session-video recording remain secondary or out of scope until the core is reliable.
+**Feasibility:** The core pilot supports one crop, one locality workflow with a compact confirmed-location map, a bounded research pipeline with source-checked local agriculture contacts, a live guided inspection, a simple local image-quality gate, up to six temporary evidence frames, one validated final assessment, an English-only jsPDF summary, and verified or clearly generic referral. The sharpness check is a capture aid—not a disease detector. Email roles and a consented partner case loop have been added in code but still require database setup and role-based acceptance; ticket-scoped AI Q&A, case-event alerts, retention/deletion, broad map analytics, and session-video recording remain secondary or out of scope until verified.
 
 **Impact:** The project aims to help farmers make safer first decisions and communicate symptoms to local agriculture workers. Treat this as intended impact until evaluated with farmers and agricultural advisers.
 

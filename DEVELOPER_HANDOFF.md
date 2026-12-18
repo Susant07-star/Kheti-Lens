@@ -4,9 +4,9 @@ This document is the operational map for a developer or coding agent joining the
 
 ## Repository and change state
 
-- The current task branch is `susant/tavily-product-research`. The worktree contains uncommitted changes from the guided scan, product-label help, contact correction, Tavily product research, and soil-research integration. Preserve these edits when switching branches or integrating remote updates.
-- The fetched `origin/main` includes the `tavily-soil-research` merge. The task branch has not been fast-forwarded because the same client files contain local uncommitted work. Soil route/type files and the page hookup have been integrated into this worktree without replacing that work.
-- Nothing in this handoff means the local feature slices have been reviewed or accepted. Keep them on a task branch and review the complete diff before any commit.
+- The shared worktree is on `main` at `5ca8a43` (latest fetched `origin/main` at the time of this update). The current uncommitted diff adds PKCE email sign-in, admin role review, and the partner case loop. Review the full diff before accepting or committing.
+- The login-page change discussed by the team was not present on the fetched `origin/main` branch; the current email flow was implemented in this worktree with the user's authorization.
+- Nothing in this handoff means the local feature slices have passed Supabase role-based acceptance. Preserve user environment files and never commit `.env.local`.
 - The project is a Next.js App Router/TypeScript application. Server handlers are under `src/app/api`, client flow is mainly in `src/app/page.tsx` and `src/components`, server adapters are under `src/lib/server`, and shared contracts are in `src/types`.
 
 ## Implemented behavior map
@@ -34,7 +34,20 @@ The current Tavily soil endpoint is **not** a high-quality geographic soil feed:
 
 The 2021 paper evaluating a disaggregated legacy 1:1,000,000 Nepal soil-class map reported 40.4% overall accuracy (51.2% when allowing a 3×3 neighborhood). That is a different soil map/product and classification task; do **not** apply those figures to NARC's newer nutrient rasters. It reinforces why resolution alone is not accuracy. [Study](https://www.sciencedirect.com/science/article/abs/pii/S0016706121001154).
 
-The Phase 7 final crop-triage API and result screen are connected locally on this branch. The production Gemini request still needs a live-credential smoke test and adviser review. Adviser-reviewed action playbooks/referral actions and PDF generation are not connected; the app must not imply a confirmed diagnosis or treatment plan.
+The Phase 7 final crop-triage API and result screen are connected. The production Gemini request still needs a live-credential smoke test and adviser review. The English Summary PDF is connected. The consented partner case loop is present in this diff; the app must not imply a confirmed diagnosis or treatment plan.
+
+### Email identity and partner case loop (new; setup and acceptance pending)
+
+- `src/components/AccountAccessGate.tsx` provides Supabase email magic-link sign-in with PKCE, named farmer/adviser/organization profiles, farmer access, pending partner access, and sign-out. Email confirmation proves access to the email account, not legal identity.
+- `src/components/OrganizationAdminReview.tsx` allows only a manually provisioned `platform_admins` user to review partner requests, add verified partner organizations, and assign approved users. Membership is created before account approval; the RLS membership helper also requires an active partner profile.
+- `src/lib/server/sql/003_partner_case_loop.sql` creates account profiles, curated partner organizations, memberships, unique farmer cases, per-case messages, versioned adviser reports, generic in-app notifications, RLS policies, and a private `case-pdfs` bucket. The platform admin is added out of band using the query at the bottom of the migration.
+- `src/components/ShareCropCase.tsx` adds the farmer's explicit partner selection and consent step from the triage result. It persists the farmer's name and verified email, coarse area, validated triage summary, and generated PDF only after consent. Exact GPS is excluded from the case area and PDF.
+- `src/components/PartnerCasePortal.tsx` gives farmers a ticket list and isolated message history; assigned partner members get the inbox, farmer contact details, and a time-limited PDF link. Adviser reports are written as drafts and must pass an explicit approval update before the farmer can read them. The farmer view shows only approved advice and the JTA's explicit medication decision; no AI-generated medication instruction is added.
+- The farmer case view is not yet connected to ticket-scoped AI Q&A. It presents approved adviser content verbatim. Case notifications are generic in-app database records; the existing alert web-push path is not connected to case events. Sharing withdrawal, retention/deletion controls, and external case-event delivery are not implemented.
+- Supabase configuration is required before use: set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`, keep email confirmation and custom SMTP configured, allow the exact app origin plus `/auth/callback`, run migrations in order with `003_partner_case_loop.sql` last, sign in once with the owner email, and insert its confirmed Auth user in `platform_admins`. Add only verified partner organizations through the admin screen.
+- Do not expose `SUPABASE_SERVICE_ROLE_KEY` in browser code. The UI relies on RLS for every partner and case operation; do not demo with a real farmer until farmer, unrelated-farmer, unassigned-adviser, assigned-adviser, pending-account, and admin roles have been checked against the live Supabase project.
+
+**Current verification on this Windows environment:** `npm run lint` passes. A source-only `tsc --noEmit` check passes when excluding stale `.next` generated route types. Full `npm run typecheck` and `npm test` are blocked because Windows Application Control blocks Next SWC and Rollup native binaries; the production build therefore has not been verified here. `npm ci` completed from the existing lockfile; it reported 3 dependency audit findings (1 moderate, 2 critical), which were not auto-fixed.
 
 `TAVILY_API_KEY` is server-only. Soil and product calls use Tavily's bearer authorization header; the key must not appear in a request body, logs, browser code, or a `NEXT_PUBLIC_` variable. The environment template already contains the server-side placeholder.
 
@@ -97,7 +110,7 @@ flowchart TD
 5. **Complete and validate research-assisted product help with an agriculture adviser and target phone.** Add the farmer-reported JTA/doctor advice to the research/review contract; inspect credible source pages rather than treating Tavily snippets as proof; test approximate product-name recognition, crop/use/formulation applicability, conflicting rates, Nepali/English label reading, glare/blur retries, missing water volume, supported `ml`/`g` calculations, and unavailable Tavily. Confirm no unverified amount or PHI leaks from search snippets and that the branch never submits crop triage or a PDF.
 6. **Review Live integration on both configured models.** Check tool-call argument validation, cancellation/stop acknowledgements, voice/video permissions, no-more-than-1-FPS frame cadence, same-session camera release/reopen, interruption behavior, resumption, and non-interrupting manual End Scan synchronization.
 7. **Complete Phase 8 reviewed guidance and human referral.** Add only adviser-reviewed immediate actions, verified referral details, and farmer-triggered contact intents; do not add chemical advice from model output.
-8. **Implement the Summary PDF after review.** The current codebase has no PDF generation. Generate only from the validated triage object and source-labeled context, then review privacy and content.
+8. **Review the Summary PDF and partner handoff.** Confirm the PDF excludes exact GPS; check that a farmer's name, verified email, coarse area, report, and PDF reach only the selected partner after explicit consent; verify ticket separation and adviser report approval in Supabase.
 9. **Run the agreed project checks before a commit.** The required checks are `npm test`, `npm run lint`, and `npm run typecheck`. Record actual results; do not infer success from prior branches or skip failures.
 
 ## Safety and data boundaries

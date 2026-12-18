@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff, X } from "lucide-react";
 import {
-  ensureAnonymousSession,
+  ensureAuthenticatedSession,
   getPushSupport,
 } from "@/lib/client/push-client";
 import type { Language, UiConfirmedArea } from "@/types/ui";
@@ -54,7 +54,7 @@ export function AlertCenter({
     try {
       const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
       if (!publicKey) throw new Error("VAPID_PUBLIC_KEY_MISSING");
-      const token = await ensureAnonymousSession();
+      const token = await ensureAuthenticatedSession();
       if (!token) throw new Error("AUTH_REQUIRED");
       await navigator.serviceWorker.register("/sw.js");
       const registration = await navigator.serviceWorker.ready;
@@ -108,7 +108,7 @@ export function AlertCenter({
   async function unsubscribe() {
     setPushBusy(true);
     try {
-      const token = await ensureAnonymousSession();
+      const token = await ensureAuthenticatedSession();
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {

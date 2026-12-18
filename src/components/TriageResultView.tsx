@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowUpRight, Camera, Download, Loader2, MapPin, Phone, 
 import { t } from "@/data/i18n";
 import { rankAgricultureContacts } from "@/lib/agriculture-contact-utils";
 import { downloadEvidencePacketPdf } from "@/lib/summary-pdf";
+import { ShareCropCase } from "@/components/ShareCropCase";
 import type {
   AgricultureContactsContextData,
   ContextEnvelope,
@@ -546,6 +547,22 @@ export function TriageResultView({
           ? "प्रमाण प्याकेट PDF डाउनलोड"
           : "Download Evidence Packet PDF"}
       </button>
+
+      <ShareCropCase
+        area={area}
+        result={result}
+        farmerNotes={farmerNotes}
+        pdfInput={{
+          area,
+          evidenceFrames: evidenceFrames.filter((frame) => frame.quality.passed).slice(0, 6),
+          ledger,
+          transcript,
+          farmerNotes,
+          weatherEnvelope,
+          nearbyReportsEnvelope,
+          agricultureContactsEnvelope,
+        }}
+      />
 
       <AgricultureOfficeMapCard
         language={language}
