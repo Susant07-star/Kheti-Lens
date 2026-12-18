@@ -32,7 +32,6 @@ export const UI_COPY = {
     retakeBtn: "Retake Scan",
     offlineTitle: "Offline Queue",
     saveOffline: "Save Locally",
-    disclaimerShort: "Guidance only — confirm with a JTA.",
   },
   ne: {
     appName: "खेती लेन्स",
@@ -65,7 +64,6 @@ export const UI_COPY = {
     retakeBtn: "फेरि जाँच",
     offlineTitle: "अफलाइन केस",
     saveOffline: "फोनमै राख्नुहोस्",
-    disclaimerShort: "प्रारम्भिक सल्लाह मात्र — JTA सँग पुष्टि गर्नुहोस्।",
   },
 } as const;
 
