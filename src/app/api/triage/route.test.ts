@@ -65,6 +65,22 @@ describe("final triage request validation", () => {
     expect(JSON.stringify(parsed)).not.toContain("latitude");
   });
 
+  it("accepts ledger content up to 4,000 characters and rejects longer entries", () => {
+    const content = "x".repeat(4_000);
+    expect(
+      parseFinalTriageRequest(
+        makeTriageInput({ ledger: [{ type: "LOCAL_CONTEXT", label: "Research", content }] })
+      ).ledger[0].content
+    ).toHaveLength(4_000);
+    expect(() =>
+      parseFinalTriageRequest(
+        makeTriageInput({
+          ledger: [{ type: "LOCAL_CONTEXT", label: "Research", content: `${content}x` }],
+        })
+      )
+    ).toThrow("ledger[0].content is too long.");
+  });
+
   it("rejects too many frames and any frame that did not pass the client quality gate", () => {
     const frame = makeTriageInput().frames[0];
     expect(() =>
@@ -134,6 +150,174 @@ describe("runFinalTriage", () => {
       },
     });
     expect(JSON.stringify(outcome)).not.toContain("server-key");
+  });
+
+  it("retries one HTTP 503 with the same model and returns a valid result", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("temporarily unavailable", { status: 503 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: JSON.stringify(modelReport) }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "server-key" } }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe(fetchMock.mock.calls[1][0]);
+    expect(outcome).toMatchObject({ ok: true, report: { model_used: "gemini-4-hydrogen" } });
+  });
+
+  it("fails over immediately to gemini-3.8-flash when the primary model times out or returns 404", async () => {
+    const timeoutErr = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(timeoutErr)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: "Internal model reasoning..." },
+                    { text: JSON.stringify(modelReport) },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "key-1,key-2" } }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/models/gemini-4-hydrogen:generateContent");
+    expect(String(fetchMock.mock.calls[1][0])).toContain("/models/gemini-3.8-flash:generateContent");
+    expect(outcome).toMatchObject({
+      ok: true,
+      report: { model_used: "gemini-3.8-flash", crop_name: "Potato" },
+    });
+  });
+
+  it("rotates across API keys on 429 and compactions oversized local-context ledger entries in the prompt", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("quota exceeded", { status: 429 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: JSON.stringify(modelReport) }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(
+        makeTriageInput({
+          ledger: [
+            {
+              type: "LOCAL_CONTEXT",
+              label: "Soil web research (5 sources; unverified)",
+              content: "s".repeat(3_800),
+            },
+            {
+              type: "LOCAL_CONTEXT",
+              label: "Soil web research (older refresh)",
+              content: "older-duplicate-entry",
+            },
+            {
+              type: "EVIDENCE_FRAME",
+              label: "Photo (whole_plant)",
+              content: "Whole plant",
+            },
+          ],
+        })
+      ),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "key-one,key-two" } }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("x-goog-api-key")).toBe("key-one");
+    expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("x-goog-api-key")).toBe("key-two");
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    const promptPart = sentBody.contents[0].parts.at(-1).text as string;
+    expect(promptPart).not.toContain("older-duplicate-entry");
+    expect(promptPart).not.toContain("Photo (whole_plant)");
+    expect(outcome).toMatchObject({ ok: true, report: { model_used: "gemini-4-hydrogen" } });
+  });
+
+  it("returns an explicit no-result error if 503 persists across retry and fallback models", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response("temporarily unavailable", { status: 503 }));
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "server-key" } }
+    );
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: "TRIAGE_UPSTREAM_ERROR",
+      message: expect.stringContaining("after retry and fallback attempts"),
+      status: 503,
+    });
+  });
+
+  it("retries one network failure and succeeds when the model becomes reachable", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: JSON.stringify(modelReport) }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "server-key" } }
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(outcome).toMatchObject({ ok: true, report: { model_used: "gemini-4-hydrogen" } });
+  });
+
+  it("returns an explicit no-result error when all retry and fallback models are unreachable", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("fetch failed"));
+    const outcome = await runFinalTriage(
+      parseFinalTriageRequest(makeTriageInput()),
+      { fetchImpl: fetchMock, env: { GEMINI_API_KEYS: "server-key" } }
+    );
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: "TRIAGE_UPSTREAM_UNAVAILABLE",
+      message: expect.stringContaining("after retry and fallback attempts"),
+      status: 503,
+    });
   });
 
   it("rejects inconsistent state/severity and unverified numeric treatment directions", async () => {

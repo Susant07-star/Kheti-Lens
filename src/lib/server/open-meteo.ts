@@ -5,6 +5,7 @@ import type {
   ContextEnvelope,
   DailyWeatherForecastItem,
   GeographicResolution,
+  HourlyWeatherForecastItem,
   ManualLocalityArea,
   PreciseGpsArea,
   WeatherContextData,
@@ -273,6 +274,55 @@ function parseNullableNumberArray(
   );
 }
 
+function parseOptionalNullableNumberArray(
+  value: unknown,
+  expectedLength: number,
+  fieldName: string
+): Array<number | null> | null {
+  if (value === undefined) {
+    return null;
+  }
+  return parseNullableNumberArray(value, expectedLength, fieldName);
+}
+
+function parseHourlyForecast(
+  rawHourly: unknown
+): HourlyWeatherForecastItem[] | null {
+  if (rawHourly === undefined) {
+    return null;
+  }
+  if (!isRecord(rawHourly)) {
+    throw new Error("Open-Meteo hourly forecast is not an object.");
+  }
+
+  const times = rawHourly.time;
+  const humidities = rawHourly.relative_humidity_2m;
+  if (!Array.isArray(times) || !Array.isArray(humidities) || times.length !== humidities.length) {
+    throw new Error("Mismatched hourly forecast arrays.");
+  }
+
+  return times.map((time, index) => {
+    if (!isNonEmptyString(time)) {
+      throw new Error(`Invalid hourly forecast time at index ${index}.`);
+    }
+
+    const humidity = parseNullableNumber(
+      humidities[index],
+      `hourly.relative_humidity_2m[${index}]`
+    );
+    if (humidity !== null && (humidity < 0 || humidity > 100)) {
+      throw new Error(
+        `Hourly relative humidity is out of range at index ${index}.`
+      );
+    }
+
+    return {
+      time: time.trim(),
+      relative_humidity_pct: humidity,
+    };
+  });
+}
+
 export function normalizeOpenMeteoPayload(rawPayload: unknown): WeatherContextData {
   if (!isRecord(rawPayload)) {
     throw new Error("Open-Meteo payload is not a JSON object.");
@@ -325,12 +375,19 @@ export function normalizeOpenMeteoPayload(rawPayload: unknown): WeatherContextDa
     dates.length,
     "daily.precipitation_sum"
   );
+  const maxWindSpeeds = parseOptionalNullableNumberArray(
+    rawPayload.daily.wind_speed_10m_max,
+    dates.length,
+    "daily.wind_speed_10m_max"
+  );
+  const hourlyForecast = parseHourlyForecast(rawPayload.hourly);
 
   const dailyForecast: DailyWeatherForecastItem[] = dates.map((date, idx) => ({
     date,
     temp_max_c: maxTemps[idx],
     temp_min_c: minTemps[idx],
     precipitation_sum_mm: precipSums[idx],
+    wind_speed_max_kmh: maxWindSpeeds?.[idx] ?? null,
   }));
 
   // Note: Open-Meteo root "elevation" is intentionally omitted here; elevation is
@@ -343,6 +400,7 @@ export function normalizeOpenMeteoPayload(rawPayload: unknown): WeatherContextDa
       observed_at: rawPayload.current.time.trim(),
     },
     daily_forecast: dailyForecast,
+    hourly_forecast: hourlyForecast,
   };
 }
 
@@ -439,8 +497,10 @@ export async function fetchOpenMeteoWeatherContext(
   );
   requestUrl.searchParams.set(
     "daily",
-    "temperature_2m_max,temperature_2m_min,precipitation_sum"
+    "temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max"
   );
+  requestUrl.searchParams.set("hourly", "relative_humidity_2m");
+  requestUrl.searchParams.set("wind_speed_unit", "kmh");
   requestUrl.searchParams.set("forecast_days", "14");
   requestUrl.searchParams.set("timezone", "auto");
 

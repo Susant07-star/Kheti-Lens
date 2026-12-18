@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AreaConsentStep } from "@/components/AreaConsentStep";
+import { AlertCenter } from "@/components/AlertCenter";
 import { GuidedScanStep } from "@/components/GuidedScanStep";
 import { LocalContextPanel } from "@/components/LocalContextPanel";
 import { OfflineQueueModal } from "@/components/OfflineQueueModal";
@@ -19,10 +20,12 @@ import {
   saveOfflineCase,
 } from "@/lib/offline-store";
 import { toContactSearchArea } from "@/lib/agriculture-contact-utils";
+import { fetchEvidencePacketPdfBlob } from "@/lib/summary-pdf";
 import type {
   AgricultureContactsContextData,
   ContextEnvelope,
   NearbyReportsContextData,
+  SeasonalAlertsContextData,
   SoilResearchResult,
   WeatherContextData,
 } from "@/types/context";
@@ -52,6 +55,21 @@ const DEFAULT_CONSENT: ConsentState = {
   cloudStorageUploadConsented: false,
 };
 
+function summarizeSoilResearch(result: SoilResearchResult): string {
+  const lines = [
+    result.answer
+      ? `Unverified search summary: ${result.answer.slice(0, 900).trim()}${result.answer.length > 900 ? "…" : ""}`
+      : null,
+    ...result.sources.slice(0, 3).map((source) => {
+      const excerpt = source.content.slice(0, 450).trim();
+      return `Source: ${source.title.slice(0, 120)} — ${excerpt}${source.content.length > 450 ? "…" : ""} (${source.url.slice(0, 240)})`;
+    }),
+    result.sources.length > 3 ? "Additional search sources omitted." : null,
+  ].filter((line): line is string => line !== null);
+
+  return lines.join("\n").slice(0, 3_800);
+}
+
 export default function KhetiLensApp() {
   const [hasMounted, setHasMounted] = useState(false);
   const [language, setLanguage] = useState<Language>("ne");
@@ -66,6 +84,11 @@ export default function KhetiLensApp() {
   const [weatherEnvelope, setWeatherEnvelope] =
     useState<ContextEnvelope<WeatherContextData> | null>(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
+  const [seasonalAlertsEnvelope, setSeasonalAlertsEnvelope] =
+    useState<ContextEnvelope<SeasonalAlertsContextData> | null>(null);
+  const [seasonalAlertsLoading, setSeasonalAlertsLoading] = useState(false);
+  const [alertCenterOpen, setAlertCenterOpen] = useState(false);
+  const [unreadAlertCount, setUnreadAlertCount] = useState(0);
   const [nearbyReportsEnvelope, setNearbyReportsEnvelope] =
     useState<ContextEnvelope<NearbyReportsContextData> | null>(null);
   const [nearbyReportsLoading, setNearbyReportsLoading] = useState(false);
@@ -98,6 +121,8 @@ export default function KhetiLensApp() {
   const [triageError, setTriageError] = useState<string | null>(null);
   const [triageResult, setTriageResult] = useState<FinalTriageReport | null>(null);
   const [resultVisited, setResultVisited] = useState(false);
+  const [pregeneratedPdfPromise, setPregeneratedPdfPromise] =
+    useState<Promise<Blob> | null>(null);
 
   const [offlineModalOpen, setOfflineModalOpen] = useState(false);
   const [pendingOfflineCases, setPendingOfflineCases] = useState<
@@ -116,6 +141,9 @@ export default function KhetiLensApp() {
 
     if (typeof window !== "undefined") {
       setIsOnline(navigator.onLine);
+      if ("serviceWorker" in navigator) {
+        void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+      }
       const onOnline = () => setIsOnline(true);
       const onOffline = () => setIsOnline(false);
       window.addEventListener("online", onOnline);
@@ -188,6 +216,73 @@ export default function KhetiLensApp() {
       }
     },
     [appendLedger]
+  );
+
+  const fetchSeasonalAlertsForArea = useCallback(
+    async (areaToQuery: UiConfirmedArea) => {
+      if (areaToQuery.mode === "VISUAL_ONLY") {
+        setSeasonalAlertsEnvelope({
+          source: "Public agricultural/weather alert sources",
+          retrieved_at: null,
+          valid_time: null,
+          geographic_resolution: "none",
+          status: "unavailable",
+          data: null,
+          error_message:
+            "No confirmed area; localized seasonal alerts are unavailable.",
+        });
+        return;
+      }
+
+      const cropName = triageResult?.crop_name?.trim();
+      if (!cropName) {
+        setSeasonalAlertsEnvelope({
+          source: "Public agricultural/weather alert sources",
+          retrieved_at: null,
+          valid_time: null,
+          geographic_resolution: "none",
+          status: "unavailable",
+          data: null,
+          error_message:
+            "Confirm the farmer's crop before requesting localized seasonal alerts.",
+        });
+        return;
+      }
+
+      setSeasonalAlertsLoading(true);
+      try {
+        const response = await fetch("/api/research/alerts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            area: toBackendConfirmedArea(areaToQuery),
+            crop: cropName,
+          }),
+        });
+        if (!response.ok) {
+          throw new Error(`Seasonal alerts API HTTP ${response.status}`);
+        }
+        const envelope =
+          (await response.json()) as ContextEnvelope<SeasonalAlertsContextData>;
+        setSeasonalAlertsEnvelope(envelope);
+      } catch (error) {
+        setSeasonalAlertsEnvelope({
+          source: "Public agricultural/weather alert sources",
+          retrieved_at: new Date().toISOString(),
+          valid_time: null,
+          geographic_resolution: "none",
+          status: "unavailable",
+          data: null,
+          error_message:
+            error instanceof Error
+              ? error.message
+              : "Seasonal alert request failed.",
+        });
+      } finally {
+        setSeasonalAlertsLoading(false);
+      }
+    },
+    [triageResult?.crop_name]
   );
 
   const fetchNearbyReportsForArea = useCallback(
@@ -287,7 +382,7 @@ export default function KhetiLensApp() {
         appendLedger({
           type: "LOCAL_CONTEXT",
           label: `Agriculture contacts (${envelope.status} · ${envelope.geographic_resolution})`,
-          content: contactSummary,
+          content: contactSummary.slice(0, 1_800),
           source: envelope.source,
         });
       } catch (err) {
@@ -368,15 +463,9 @@ export default function KhetiLensApp() {
           appendLedger({
             type: "LOCAL_CONTEXT",
             label: `Soil web research (${result.sources.length} source${result.sources.length === 1 ? "" : "s"}; unverified)`,
-            content: [
-              result.answer ? `Unverified search summary: ${result.answer}` : null,
-              ...result.sources.map(
-                (source) => `${source.title}: ${source.content} (${source.url})`
-              ),
-              result.sources.length === 0 && !result.answer
-                ? "No soil research summary or sources were returned."
-                : null,
-            ].filter((line): line is string => line !== null).join("\n"),
+            content:
+              summarizeSoilResearch(result) ||
+              "No soil research summary or sources were returned.",
             source: `Tavily Search · ${result.location} · ${result.retrieved_at}`,
           });
         }
@@ -405,6 +494,7 @@ export default function KhetiLensApp() {
       content: area.displayLabelEn,
     });
     void fetchWeatherForArea(area);
+    void fetchSeasonalAlertsForArea(area);
     void fetchNearbyReportsForArea(area);
     void fetchAgricultureContactsForArea(area);
     void fetchSoilResearchForArea(area);
@@ -412,6 +502,7 @@ export default function KhetiLensApp() {
 
   const handleFrameCaptured = useCallback(
     (frame: CapturedEvidenceFrame) => {
+      setPregeneratedPdfPromise(null);
       setEvidenceFrames((prev) => (prev.length >= 6 ? prev : [...prev, frame]));
       appendLedger({
         type: "EVIDENCE_FRAME",
@@ -424,10 +515,12 @@ export default function KhetiLensApp() {
   );
 
   const handleDeleteFrame = (frameId: string) => {
+    setPregeneratedPdfPromise(null);
     setEvidenceFrames((prev) => prev.filter((f) => f.id !== frameId));
   };
 
   const handleAddFarmerFact = (factText: string) => {
+    setPregeneratedPdfPromise(null);
     return appendLedger({
       type: "FARMER_FACT",
       label: factText,
@@ -755,6 +848,27 @@ export default function KhetiLensApp() {
               ...(confirmedArea.ward ? { ward: confirmedArea.ward } : {}),
             }
           : undefined;
+      const passingFrames = evidenceFrames
+        .filter((frame) => frame.quality.passed)
+        .slice(0, 6);
+
+      if (confirmedArea) {
+        const warmupPromise = fetchEvidencePacketPdfBlob({
+          area: confirmedArea,
+          evidenceFrames: passingFrames,
+          ledger,
+          transcript: [],
+          farmerNotes,
+          weatherEnvelope,
+          nearbyReportsEnvelope,
+          agricultureContactsEnvelope,
+        });
+        warmupPromise.catch(() => undefined);
+        setPregeneratedPdfPromise(warmupPromise);
+      } else {
+        setPregeneratedPdfPromise(null);
+      }
+
       const response = await fetch("/api/triage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -762,28 +876,31 @@ export default function KhetiLensApp() {
         body: JSON.stringify({
           language,
           ...(area ? { area } : {}),
-          farmer_notes: farmerNotes,
-          transcript: transcript.map((turn) => ({
-            speaker: turn.speaker,
-            text: turn.text,
-            corrected: turn.corrected === true,
-          })),
-          ledger: ledger.map((entry) => ({
-            type: entry.type,
-            label: entry.label,
-            content: entry.content,
-            ...(entry.source ? { source: entry.source } : {}),
-            timestamp: entry.timestamp,
-          })),
-          frames: evidenceFrames
-            .filter((frame) => frame.quality.passed)
-            .slice(0, 6)
-            .map((frame) => ({
-              data_url: frame.dataUrl,
-              requested_part: frame.requestedPart,
-              captured_at: frame.capturedAt,
-              quality_passed: frame.quality.passed,
+          farmer_notes: farmerNotes.trim().slice(0, 2_000),
+          transcript: transcript
+            .filter((turn) => turn.text.trim().length > 0)
+            .slice(-100)
+            .map((turn) => ({
+              speaker: turn.speaker,
+              text: turn.text.trim().slice(0, 2_400),
+              corrected: turn.corrected === true,
             })),
+          ledger: ledger
+            .filter((entry) => entry.content.trim().length > 0)
+            .slice(0, 100)
+            .map((entry) => ({
+              type: entry.type.slice(0, 40),
+              label: entry.label.slice(0, 180),
+              content: entry.content.slice(0, 3_900),
+              ...(entry.source ? { source: entry.source.slice(0, 500) } : {}),
+              timestamp: entry.timestamp.slice(0, 80),
+            })),
+          frames: passingFrames.map((frame) => ({
+            data_url: frame.dataUrl,
+            requested_part: frame.requestedPart.slice(0, 80),
+            captured_at: frame.capturedAt.slice(0, 80),
+            quality_passed: frame.quality.passed,
+          })),
         }),
       });
       const payload: unknown = await response.json().catch(() => null);
@@ -830,6 +947,7 @@ export default function KhetiLensApp() {
     productLabelDirectionsCapturedRef.current = false;
     setTriageError(null);
     setTriageResult(null);
+    setPregeneratedPdfPromise(null);
     setResultVisited(false);
     setStage("AREA");
   };
@@ -906,6 +1024,8 @@ export default function KhetiLensApp() {
         isOnline={isOnline}
         pendingOfflineCount={pendingReviewCount}
         onOpenOfflineQueue={() => setOfflineModalOpen(true)}
+        unreadAlertCount={unreadAlertCount}
+        onOpenAlerts={() => setAlertCenterOpen(true)}
       />
 
       <StepStepper
@@ -930,16 +1050,22 @@ export default function KhetiLensApp() {
           <LocalContextPanel
             language={language}
             area={confirmedArea}
+            cropName={triageResult?.crop_name ?? ""}
             weatherEnvelope={weatherEnvelope}
             weatherLoading={weatherLoading}
             nearbyReportsEnvelope={nearbyReportsEnvelope}
             nearbyReportsLoading={nearbyReportsLoading}
             agricultureContactsEnvelope={agricultureContactsEnvelope}
             agricultureContactsLoading={agricultureContactsLoading}
+            seasonalAlertsEnvelope={seasonalAlertsEnvelope}
+            seasonalAlertsLoading={seasonalAlertsLoading}
             onRefreshAgricultureContacts={() =>
               void fetchAgricultureContactsForArea(confirmedArea)
             }
             onRefreshWeather={() => void fetchWeatherForArea(confirmedArea)}
+            onRefreshSeasonalAlerts={() =>
+              void fetchSeasonalAlertsForArea(confirmedArea)
+            }
           />
         )}
 
@@ -1013,7 +1139,10 @@ export default function KhetiLensApp() {
             onDisconnectLiveVoice={disconnectLiveVoice}
             onSendLiveText={handleSendLiveText}
             onToggleMute={handleToggleMute}
-            onFarmerNotesChange={setFarmerNotes}
+            onFarmerNotesChange={(notes) => {
+              setPregeneratedPdfPromise(null);
+              setFarmerNotes(notes);
+            }}
             onAddFarmerFact={handleAddFarmerFact}
             onRemoveFarmerFact={handleRemoveFarmerFact}
             onEditTranscriptTurn={handleEditTranscriptTurn}
@@ -1031,11 +1160,26 @@ export default function KhetiLensApp() {
             evidenceFrames={evidenceFrames}
             farmerNotes={farmerNotes}
             result={triageResult}
+            ledger={ledger}
+            transcript={transcript}
+            weatherEnvelope={weatherEnvelope}
+            nearbyReportsEnvelope={nearbyReportsEnvelope}
+            agricultureContactsEnvelope={agricultureContactsEnvelope}
+            pregeneratedPdfPromise={pregeneratedPdfPromise}
             onRetakeScan={() => setStage("SCAN")}
             onStartNewCase={handleResetCase}
           />
         )}
       </main>
+
+      <AlertCenter
+        open={alertCenterOpen}
+        language={language}
+        area={confirmedArea}
+        cropName={triageResult?.crop_name ?? ""}
+        onClose={() => setAlertCenterOpen(false)}
+        onUnreadCount={setUnreadAlertCount}
+      />
 
       <footer className="py-3 text-center text-[11px] font-medium text-stone-400">
         {copy.disclaimerShort}

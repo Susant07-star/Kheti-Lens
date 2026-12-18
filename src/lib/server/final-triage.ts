@@ -1,4 +1,7 @@
-import { getGeminiServerConfig } from "@/lib/server/env";
+import {
+  getGeminiServerConfig,
+  getOrderedTriageModelChain,
+} from "@/lib/server/env";
 import {
   FINAL_TRIAGE_STATES,
   type FinalTriageReport,
@@ -15,6 +18,11 @@ const MAX_FRAME_BASE64_CHARS = 800_000;
 const MAX_TOTAL_FRAME_BASE64_CHARS = 3_000_000;
 const MAX_TRANSCRIPT_TURNS = 100;
 const MAX_LEDGER_ENTRIES = 100;
+const MAX_PROMPT_TRANSCRIPT_CHARS = 5_000;
+const MAX_PROMPT_LEDGER_CHARS = 6_000;
+const MAX_PROMPT_LOCAL_CONTEXT_ITEM_CHARS = 1_200;
+const PRIMARY_REASONING_TIMEOUT_MS = 18_000;
+const MODEL_503_RETRY_DELAY_MS = 600;
 
 const FINAL_TRIAGE_RESPONSE_SCHEMA = {
   type: "OBJECT",
@@ -170,7 +178,7 @@ function parseTranscript(value: unknown): FinalTriageRequest["transcript"] {
     }
     return {
       speaker: item.speaker,
-      text: boundedText(item.text, `transcript[${index}].text`, 1_200),
+      text: boundedText(item.text, `transcript[${index}].text`, 2_400),
       corrected: item.corrected === true,
     };
   });
@@ -188,7 +196,7 @@ function parseLedger(value: unknown): FinalTriageRequest["ledger"] {
     return {
       type: boundedText(item.type, `ledger[${index}].type`, 40),
       label: boundedText(item.label, `ledger[${index}].label`, 180),
-      content: boundedText(item.content, `ledger[${index}].content`, 2_000),
+      content: boundedText(item.content, `ledger[${index}].content`, 4_000),
       ...(typeof item.source === "string"
         ? { source: boundedText(item.source, `ledger[${index}].source`, 500) }
         : {}),
@@ -407,7 +415,100 @@ function boundedModelText(value: unknown, maxLength: number): string {
   return text;
 }
 
+function compactTranscriptForPrompt(
+  transcript: FinalTriageRequest["transcript"]
+): FinalTriageRequest["transcript"] {
+  if (transcript.length === 0) return [];
+
+  const selectedIndices = new Set<number>();
+  let usedChars = 0;
+
+  // Always preserve farmer-corrected turns first.
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    if (!transcript[i].corrected) continue;
+    const textLen = Math.min(transcript[i].text.length, 600) + 32;
+    if (usedChars + textLen > MAX_PROMPT_TRANSCRIPT_CHARS) break;
+    selectedIndices.add(i);
+    usedChars += textLen;
+  }
+
+  // Fill remaining budget with the most recent conversation turns.
+  for (let i = transcript.length - 1; i >= 0; i--) {
+    if (selectedIndices.has(i)) continue;
+    const cap = transcript[i].speaker === "farmer" ? 600 : 420;
+    const textLen = Math.min(transcript[i].text.length, cap) + 32;
+    if (usedChars + textLen > MAX_PROMPT_TRANSCRIPT_CHARS) break;
+    selectedIndices.add(i);
+    usedChars += textLen;
+  }
+
+  return Array.from(selectedIndices)
+    .sort((a, b) => a - b)
+    .map((index) => {
+      const turn = transcript[index];
+      const cap = turn.corrected || turn.speaker === "farmer" ? 600 : 420;
+      return {
+        speaker: turn.speaker,
+        text:
+          turn.text.length > cap ? `${turn.text.slice(0, cap).trim()}…` : turn.text,
+        corrected: turn.corrected,
+      };
+    });
+}
+
+function compactLedgerForPrompt(
+  ledger: FinalTriageRequest["ledger"]
+): FinalTriageRequest["ledger"] {
+  if (ledger.length === 0) return [];
+
+  const seenLocalContextBuckets = new Set<string>();
+  const compacted: FinalTriageRequest["ledger"] = [];
+  let usedChars = 0;
+
+  // Ledger entries are newest-first in the client; deduplicate stale local-context refreshes.
+  for (const entry of ledger) {
+    if (entry.type === "EVIDENCE_FRAME" || entry.type === "SYSTEM_EVENT") {
+      continue;
+    }
+
+    if (entry.type === "LOCAL_CONTEXT") {
+      const bucket = entry.label.split("(")[0].trim().toLowerCase() || entry.label.toLowerCase();
+      if (seenLocalContextBuckets.has(bucket)) {
+        continue;
+      }
+      seenLocalContextBuckets.add(bucket);
+    }
+
+    const maxContentChars =
+      entry.type === "LOCAL_CONTEXT" ? MAX_PROMPT_LOCAL_CONTEXT_ITEM_CHARS : 800;
+    const content =
+      entry.content.length > maxContentChars
+        ? `${entry.content.slice(0, maxContentChars).trim()}…`
+        : entry.content;
+
+    const candidate: FinalTriageRequest["ledger"][number] = {
+      type: entry.type,
+      label: entry.label,
+      content,
+      ...(entry.source ? { source: entry.source } : {}),
+      ...(entry.timestamp ? { timestamp: entry.timestamp } : {}),
+    };
+
+    const serializedLength = JSON.stringify(candidate).length;
+    if (usedChars + serializedLength > MAX_PROMPT_LEDGER_CHARS) {
+      continue;
+    }
+
+    compacted.push(candidate);
+    usedChars += serializedLength;
+  }
+
+  return compacted;
+}
+
 function buildPrompt(request: FinalTriageRequest): string {
+  const promptTranscript = compactTranscriptForPrompt(request.transcript);
+  const promptLedger = compactLedgerForPrompt(request.ledger);
   return [
     "You are performing one cautious final crop triage for Kheti Lens. Return only JSON matching the supplied schema.",
     `Write summary, signs, causes, and uncertainty in ${request.language === "ne" ? "clear conversational Nepali in Devanagari" : "plain English"}.`,
@@ -416,12 +517,12 @@ function buildPrompt(request: FinalTriageRequest): string {
     "Describe visible signs separately from farmer-reported context. A web alert, soil-search excerpt, nearby report, weather estimate, or image heuristic is context, not proof of disease.",
     "Use only these states: HEALTHY_OR_NO_ISSUE_VISIBLE, NEED_CLEARER_IMAGE, POSSIBLE_ISSUE, URGENT_EXPERT_REVIEW. Healthy or insufficient evidence requires severity NONE and no possible causes. POSSIBLE_ISSUE requires LOW_MEDIUM. URGENT_EXPERT_REVIEW requires HIGH. Do not add numeric confidence scores.",
     "List at most three tentative causes and state why each is only possible. Do not claim a confirmed diagnosis.",
-    "Do not provide treatment instructions, pesticide/fertilizer amounts, chemical names as recommendations, pre-harvest intervals, or a monitoring calendar. The next step is selected by the application from the state.",
+    "Do not provide treatment instructions, pesticide/fertilizer amounts, chemical names as recommendations, pre-harvest intervals, or a monitoring calendar. Never write percentages (%), dilution ratios, or numbers paired with measurement units, days, or weeks anywhere in your output—even when referring to weather or farmer history. The next step is selected by the application from the state.",
     "If evidence is unclear, non-plant, or contradictory, choose NEED_CLEARER_IMAGE. Choose URGENT_EXPERT_REVIEW only when the farmer's description or images clearly indicate rapid/severe harm; otherwise avoid escalating.",
     `Confirmed area (coarse; no exact coordinates): ${request.area?.display_label ?? "not provided"}.`,
     `Farmer notes: ${JSON.stringify(request.farmer_notes)}.`,
-    `Transcript with speaker labels and correction flags: ${JSON.stringify(request.transcript)}.`,
-    `Evidence ledger with source and verification labels: ${JSON.stringify(request.ledger)}.`,
+    `Transcript with speaker labels and correction flags: ${JSON.stringify(promptTranscript)}.`,
+    `Evidence ledger with source and verification labels: ${JSON.stringify(promptLedger)}.`,
     "Images follow. Each image is labeled with capture time and requested plant part.",
   ].join("\n");
 }
@@ -436,9 +537,19 @@ function parseGeminiText(payload: unknown): string {
   ) {
     throw new Error("Gemini returned no candidate content.");
   }
-  const textPart = payload.candidates[0].content.parts.find(
-    (part: unknown) => isRecord(part) && typeof part.text === "string"
+  const parts = payload.candidates[0].content.parts;
+  const nonThoughtTextPart = parts.find(
+    (part: unknown) =>
+      isRecord(part) &&
+      part.thought !== true &&
+      typeof part.text === "string" &&
+      part.text.trim().length > 0
   );
+  const textPart =
+    nonThoughtTextPart ??
+    parts.find(
+      (part: unknown) => isRecord(part) && typeof part.text === "string"
+    );
   if (!isRecord(textPart) || typeof textPart.text !== "string") {
     throw new Error("Gemini returned no structured text.");
   }
@@ -475,66 +586,187 @@ export async function runFinalTriage(
   }
   parts.push({ text: buildPrompt(request) });
 
-  const url = `${GEMINI_API_BASE_URL}/${config.triagePrimaryModel}:generateContent`;
-  let response: Response;
-  try {
-    response = await (options.fetchImpl ?? globalThis.fetch)(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": config.apiKeys[0],
-      },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: FINAL_TRIAGE_RESPONSE_SCHEMA,
-          temperature: 0.1,
-        },
-      }),
-      cache: "no-store",
-      signal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    });
-  } catch {
-    return {
-      ok: false,
-      code: "TRIAGE_UPSTREAM_UNAVAILABLE",
-      message: "Final crop triage could not reach the model. Retry or contact a local agriculture adviser.",
-      status: 503,
-    };
+  const requestBody = JSON.stringify({
+    contents: [{ role: "user", parts }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: FINAL_TRIAGE_RESPONSE_SCHEMA,
+      temperature: 0.1,
+      maxOutputTokens: 900,
+    },
+  });
+
+  const models = getOrderedTriageModelChain(config.triagePrimaryModel);
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+
+  let sawNetworkOrTimeout = false;
+  let sawRateLimit429 = false;
+  let sawHighDemand503 = false;
+  let sawInvalidOutput = false;
+  let lastHttpStatus: number | null = null;
+
+  for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+    const model = models[modelIndex];
+    const hasFallbackModel = modelIndex < models.length - 1;
+    const url = `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:generateContent`;
+    const attemptTimeoutMs =
+      options.timeoutMs ??
+      (model.includes("hydrogen") && hasFallbackModel
+        ? PRIMARY_REASONING_TIMEOUT_MS
+        : DEFAULT_TIMEOUT_MS);
+
+    let transientFailuresOnModel = 0;
+
+    for (let keyIndex = 0; keyIndex < config.apiKeys.length; keyIndex++) {
+      const apiKey = config.apiKeys[keyIndex];
+      const fetchAttempt = () =>
+        fetchImpl(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: requestBody,
+          cache: "no-store",
+          signal: AbortSignal.timeout(attemptTimeoutMs),
+        });
+
+      let response: Response;
+      try {
+        response = await fetchAttempt();
+      } catch (error) {
+        sawNetworkOrTimeout = true;
+        transientFailuresOnModel++;
+        const isTimeout =
+          error instanceof Error &&
+          (error.name === "TimeoutError" || error.name === "AbortError");
+
+        // If a heavy primary model times out and a faster fallback model is available,
+        // step down immediately rather than stalling across multiple keys.
+        if (isTimeout && hasFallbackModel) {
+          console.warn(
+            `[final-triage] Model "${model}" timed out after ${attemptTimeoutMs}ms; failing over to next approved triage model.`
+          );
+          break;
+        }
+
+        // With a single configured key, allow one brief retry on transient network error.
+        if (config.apiKeys.length === 1 && transientFailuresOnModel === 1) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, MODEL_503_RETRY_DELAY_MS)
+          );
+          keyIndex--;
+          continue;
+        }
+
+        if (transientFailuresOnModel >= 2 && hasFallbackModel) {
+          break;
+        }
+        continue;
+      }
+
+      if (response.ok) {
+        try {
+          const modelText = parseGeminiText(await response.json());
+          const parsed: unknown = JSON.parse(modelText);
+          const validated = parseModelReport(parsed, request.language);
+          const report: FinalTriageReport = {
+            ...validated,
+            safe_next_step: safeNextStep(
+              validated.triage_state,
+              validated.crop_name
+            ),
+            model_used: model,
+          };
+          return { ok: true, report };
+        } catch {
+          sawInvalidOutput = true;
+          // Output validation is model-behavior bound rather than key-quota bound;
+          // move to the next approved fallback model if available.
+          break;
+        }
+      }
+
+      lastHttpStatus = response.status;
+
+      if (response.status === 429) {
+        sawRateLimit429 = true;
+        continue;
+      }
+
+      if (response.status === 503) {
+        sawHighDemand503 = true;
+        transientFailuresOnModel++;
+        if (config.apiKeys.length === 1 && transientFailuresOnModel === 1) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, MODEL_503_RETRY_DELAY_MS)
+          );
+          keyIndex--;
+          continue;
+        }
+        if (transientFailuresOnModel >= 2 && hasFallbackModel) {
+          break;
+        }
+        continue;
+      }
+
+      if (response.status === 400 || response.status === 404) {
+        // Model unavailable or rejected request configuration; try next fallback model directly.
+        break;
+      }
+
+      // 401/403/5xx: try next API key, then next fallback model.
+      continue;
+    }
   }
 
-  if (!response.ok) {
-    const code = response.status === 429 ? "TRIAGE_RATE_LIMITED" : "TRIAGE_UPSTREAM_ERROR";
-    return {
-      ok: false,
-      code,
-      message:
-        response.status === 429
-          ? "Final crop triage is rate-limited. Please wait and retry; no result was generated."
-          : `Final crop triage is unavailable (model HTTP ${response.status}); no result was generated.`,
-      status: response.status === 429 ? 429 : 503,
-    };
-  }
-
-  let report: FinalTriageReport;
-  try {
-    const modelText = parseGeminiText(await response.json());
-    const parsed: unknown = JSON.parse(modelText);
-    const validated = parseModelReport(parsed, request.language);
-    report = {
-      ...validated,
-      safe_next_step: safeNextStep(validated.triage_state, validated.crop_name),
-      model_used: config.triagePrimaryModel,
-    };
-  } catch {
+  if (sawInvalidOutput) {
     return {
       ok: false,
       code: "INVALID_TRIAGE_OUTPUT",
-      message: "The model response did not pass the triage safety checks. Retry or contact a local agriculture adviser.",
+      message:
+        "The model response did not pass the triage safety checks. Retry or contact a local agriculture adviser.",
       status: 502,
     };
   }
 
-  return { ok: true, report };
+  if (sawRateLimit429 && !sawHighDemand503 && !sawNetworkOrTimeout) {
+    return {
+      ok: false,
+      code: "TRIAGE_RATE_LIMITED",
+      message:
+        "Final crop triage is rate-limited across configured keys and fallback models. Please wait and retry; no result was generated.",
+      status: 429,
+    };
+  }
+
+  if (sawHighDemand503) {
+    return {
+      ok: false,
+      code: "TRIAGE_UPSTREAM_ERROR",
+      message:
+        "The model service remained temporarily unavailable after retry and fallback attempts; no result was generated. Please wait and try again.",
+      status: 503,
+    };
+  }
+
+  if (lastHttpStatus !== null) {
+    return {
+      ok: false,
+      code: "TRIAGE_UPSTREAM_ERROR",
+      message: `Final crop triage is unavailable (model HTTP ${lastHttpStatus}); no result was generated.`,
+      status: 503,
+    };
+  }
+
+  console.warn(
+    "[final-triage] Model request failed across configured retry and fallback models."
+  );
+  return {
+    ok: false,
+    code: "TRIAGE_UPSTREAM_UNAVAILABLE",
+    message:
+      "Final crop triage could not reach the model after retry and fallback attempts. Please wait and try again or contact a local agriculture adviser.",
+    status: 503,
+  };
 }

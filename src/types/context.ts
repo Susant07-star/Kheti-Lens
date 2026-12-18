@@ -73,6 +73,12 @@ export interface DailyWeatherForecastItem {
   temp_max_c: number | null;
   temp_min_c: number | null;
   precipitation_sum_mm: number | null;
+  wind_speed_max_kmh: number | null;
+}
+
+export interface HourlyWeatherForecastItem {
+  time: string;
+  relative_humidity_pct: number | null;
 }
 
 export interface WeatherContextData {
@@ -83,6 +89,7 @@ export interface WeatherContextData {
     observed_at: string;
   };
   daily_forecast: DailyWeatherForecastItem[];
+  hourly_forecast: HourlyWeatherForecastItem[] | null;
 }
 
 export interface NearbyReportsContextData {
@@ -156,4 +163,22 @@ export interface LocalContextBundle {
   nearby_reports: ContextEnvelope<NearbyReportsContextData>;
   seasonal_alerts: ContextEnvelope<SeasonalAlertsContextData>;
   agriculture_contacts: ContextEnvelope<AgricultureContactsContextData>;
+}
+
+export type WeatherAlertSeverity = "LOW" | "MEDIUM" | "HIGH";
+
+export interface WeatherAlertItem {
+  id: string;
+  title: string;
+  description: string;
+  severity: WeatherAlertSeverity;
+  affected_area: string;
+  crop_name: string;
+  forecast_time: string;
+  expires_at: string;
+  precautions: string[];
+  source: string;
+  retrieved_at: string;
+  read_at: string | null;
+  is_demo_data: boolean;
 }

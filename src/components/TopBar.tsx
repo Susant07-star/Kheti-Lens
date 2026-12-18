@@ -1,6 +1,6 @@
 "use client";
 
-import { CloudOff, Sprout } from "lucide-react";
+import { Bell, CloudOff, Sprout } from "lucide-react";
 import { t } from "@/data/i18n";
 import type { Language } from "@/types/ui";
 
@@ -10,6 +10,8 @@ interface TopBarProps {
   isOnline: boolean;
   pendingOfflineCount: number;
   onOpenOfflineQueue: () => void;
+  unreadAlertCount: number;
+  onOpenAlerts: () => void;
 }
 
 export function TopBar({
@@ -18,6 +20,8 @@ export function TopBar({
   isOnline,
   pendingOfflineCount,
   onOpenOfflineQueue,
+  unreadAlertCount,
+  onOpenAlerts,
 }: TopBarProps) {
   const copy = t(language);
 
@@ -45,6 +49,20 @@ export function TopBar({
 
         {/* Minimal Actions */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenAlerts}
+            aria-label={language === "ne" ? "सूचना" : "Notifications"}
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-stone-200 bg-stone-50 text-stone-700 transition active:scale-95 hover:bg-stone-100"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadAlertCount > 0 && (
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#C85A2B] px-1 text-[10px] font-bold text-white">
+                {unreadAlertCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={onOpenOfflineQueue}

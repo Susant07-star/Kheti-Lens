@@ -1,10 +1,20 @@
 "use client";
 
-import { AlertTriangle, Camera, RefreshCcw, ShieldCheck } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, Camera, Download, Loader2, RefreshCcw, ShieldCheck } from "lucide-react";
 import { t } from "@/data/i18n";
+import { downloadEvidencePacketPdf } from "@/lib/summary-pdf";
+import type {
+  AgricultureContactsContextData,
+  ContextEnvelope,
+  NearbyReportsContextData,
+  WeatherContextData,
+} from "@/types/context";
 import type {
   CapturedEvidenceFrame,
+  EvidenceLedgerEntry,
   Language,
+  TranscriptTurn,
   UiConfirmedArea,
 } from "@/types/ui";
 import type { FinalTriageReport } from "@/types/triage";
@@ -15,6 +25,14 @@ interface TriageResultViewProps {
   evidenceFrames: CapturedEvidenceFrame[];
   farmerNotes: string;
   result: FinalTriageReport | null;
+  ledger: EvidenceLedgerEntry[];
+  transcript: TranscriptTurn[];
+  weatherEnvelope: ContextEnvelope<WeatherContextData> | null;
+  nearbyReportsEnvelope: ContextEnvelope<NearbyReportsContextData> | null;
+  agricultureContactsEnvelope:
+    | ContextEnvelope<AgricultureContactsContextData>
+    | null;
+  pregeneratedPdfPromise?: Promise<Blob> | null;
   onRetakeScan: () => void;
   onStartNewCase: () => void;
 }
@@ -25,11 +43,19 @@ export function TriageResultView({
   evidenceFrames,
   farmerNotes,
   result,
+  ledger,
+  transcript,
+  weatherEnvelope,
+  nearbyReportsEnvelope,
+  agricultureContactsEnvelope,
+  pregeneratedPdfPromise,
   onRetakeScan,
   onStartNewCase,
 }: TriageResultViewProps) {
   const copy = t(language);
   const isNepali = language === "ne";
+  const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const stateTitle = result
     ? {
         HEALTHY_OR_NO_ISSUE_VISIBLE: isNepali
@@ -170,6 +196,59 @@ export function TriageResultView({
           </div>
         )}
       </section>
+
+      {pdfError && (
+        <div
+          role="alert"
+          className="rounded-2xl bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 ring-1 ring-amber-200"
+        >
+          {pdfError}
+        </div>
+      )}
+
+      <button
+        type="button"
+        disabled={isDownloadingPdf}
+        onClick={async () => {
+          setIsDownloadingPdf(true);
+          setPdfError(null);
+          try {
+            await downloadEvidencePacketPdf(
+              {
+                area,
+                evidenceFrames: evidenceFrames
+                  .filter((frame) => frame.quality.passed)
+                  .slice(0, 6),
+                ledger,
+                transcript,
+                farmerNotes,
+                weatherEnvelope,
+                nearbyReportsEnvelope,
+                agricultureContactsEnvelope,
+              },
+              pregeneratedPdfPromise
+            );
+          } catch {
+            setPdfError(
+              isNepali
+                ? "PDF तयार गर्न सकिएन। कृपया फेरि प्रयास गर्नुहोस्।"
+                : "Could not generate the Evidence Packet PDF. Please try again."
+            );
+          } finally {
+            setIsDownloadingPdf(false);
+          }
+        }}
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-emerald-50 text-xs font-extrabold text-[#0F3D2E] ring-1 ring-emerald-200 transition hover:bg-emerald-100 disabled:opacity-50"
+      >
+        {isDownloadingPdf ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Download className="h-4 w-4" />
+        )}
+        {language === "ne"
+          ? "प्रमाण प्याकेट PDF डाउनलोड"
+          : "Download Evidence Packet PDF"}
+      </button>
 
       <div className="grid grid-cols-2 gap-2.5">
         <button

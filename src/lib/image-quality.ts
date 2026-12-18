@@ -140,15 +140,37 @@ export function evaluateCanvasFrameQuality(
   };
 }
 
+const MAX_EVIDENCE_DIMENSION = 768;
+const MAX_LABEL_DIMENSION = 960;
+const MAX_FRAME_BASE64_BUDGET = 260_000;
+const MAX_LABEL_BASE64_BUDGET = 450_000;
+
+function encodeBoundedJpegDataUrl(
+  canvas: HTMLCanvasElement,
+  initialQuality = 0.78,
+  base64Budget = MAX_FRAME_BASE64_BUDGET
+): string {
+  const qualities = [initialQuality, 0.7, 0.6, 0.5];
+  let dataUrl = canvas.toDataURL("image/jpeg", qualities[0]);
+  for (let i = 1; i < qualities.length; i++) {
+    if (dataUrl.length <= base64Budget) {
+      return dataUrl;
+    }
+    dataUrl = canvas.toDataURL("image/jpeg", qualities[i]);
+  }
+  return dataUrl;
+}
+
 export function grabVideoFrameCanvas(
   video: HTMLVideoElement,
-  maxWidth = 960
+  maxDimension = MAX_EVIDENCE_DIMENSION
 ): HTMLCanvasElement | null {
   if (!video.videoWidth || !video.videoHeight) return null;
-  const scale = Math.min(1, maxWidth / video.videoWidth);
+  const longestEdge = Math.max(video.videoWidth, video.videoHeight);
+  const scale = Math.min(1, maxDimension / Math.max(1, longestEdge));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(video.videoWidth * scale);
-  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+  canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -171,7 +193,14 @@ export async function runGuidedCaptureWindow(
 }> {
   const durationMs = options?.durationMs ?? 1750;
   const intervalMs = options?.sampleIntervalMs ?? 250;
-  const jpegQuality = options?.jpegQuality ?? 0.84;
+  const jpegQuality = options?.jpegQuality ?? 0.78;
+  const isHighDetailLabel = jpegQuality >= 0.88;
+  const targetDimension = isHighDetailLabel
+    ? MAX_LABEL_DIMENSION
+    : MAX_EVIDENCE_DIMENSION;
+  const targetBudget = isHighDetailLabel
+    ? MAX_LABEL_BASE64_BUDGET
+    : MAX_FRAME_BASE64_BUDGET;
 
   const totalSamples = Math.max(4, Math.floor(durationMs / intervalMs));
   let bestPassing: { dataUrl: string; quality: FrameQualityMetrics } | null =
@@ -187,7 +216,7 @@ export async function runGuidedCaptureWindow(
   };
 
   for (let i = 0; i < totalSamples; i++) {
-    const canvas = grabVideoFrameCanvas(video, 960);
+    const canvas = grabVideoFrameCanvas(video, targetDimension);
     if (canvas) {
       const quality = evaluateCanvasFrameQuality(canvas);
       options?.onProgress?.(
@@ -201,7 +230,11 @@ export async function runGuidedCaptureWindow(
           quality.sharpnessScore > bestPassing.quality.sharpnessScore
         ) {
           bestPassing = {
-            dataUrl: canvas.toDataURL("image/jpeg", jpegQuality),
+            dataUrl: encodeBoundedJpegDataUrl(
+              canvas,
+              jpegQuality,
+              targetBudget
+            ),
             quality,
           };
         }
@@ -250,16 +283,19 @@ export async function evaluateImageFile(file: File): Promise<{
     image.src = dataUrl;
   });
 
-  const maxW = 960;
-  const scale = Math.min(1, maxW / Math.max(1, img.width));
+  const longestEdge = Math.max(img.width, img.height);
+  const scale = Math.min(
+    1,
+    MAX_EVIDENCE_DIMENSION / Math.max(1, longestEdge)
+  );
   const canvas = document.createElement("canvas");
-  canvas.width = Math.round(img.width * scale);
-  canvas.height = Math.round(img.height * scale);
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas unavailable");
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
   const quality = evaluateCanvasFrameQuality(canvas);
-  const compressedDataUrl = canvas.toDataURL("image/jpeg", 0.84);
+  const compressedDataUrl = encodeBoundedJpegDataUrl(canvas, 0.78);
   return { dataUrl: compressedDataUrl, quality };
 }

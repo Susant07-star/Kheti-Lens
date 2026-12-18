@@ -11,10 +11,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { rankAgricultureContacts } from "@/lib/agriculture-contact-utils";
+import { evaluateWeatherRisks } from "@/lib/server/weather-risk-engine";
 import type {
   AgricultureContactsContextData,
   ContextEnvelope,
   NearbyReportsContextData,
+  SeasonalAlertsContextData,
   WeatherContextData,
 } from "@/types/context";
 import type { Language, UiConfirmedArea } from "@/types/ui";
@@ -22,19 +24,24 @@ import type { Language, UiConfirmedArea } from "@/types/ui";
 interface LocalContextPanelProps {
   language: Language;
   area: UiConfirmedArea;
+  cropName: string;
   weatherEnvelope: ContextEnvelope<WeatherContextData> | null;
   weatherLoading: boolean;
   nearbyReportsEnvelope: ContextEnvelope<NearbyReportsContextData> | null;
   nearbyReportsLoading: boolean;
   agricultureContactsEnvelope: ContextEnvelope<AgricultureContactsContextData> | null;
   agricultureContactsLoading: boolean;
+  seasonalAlertsEnvelope: ContextEnvelope<SeasonalAlertsContextData> | null;
+  seasonalAlertsLoading: boolean;
   onRefreshAgricultureContacts: () => void;
   onRefreshWeather: () => void;
+  onRefreshSeasonalAlerts: () => void;
 }
 
 export function LocalContextPanel({
   language,
   area,
+  cropName,
   weatherEnvelope,
   weatherLoading,
   nearbyReportsEnvelope,
@@ -72,6 +79,16 @@ export function LocalContextPanel({
     weather?.current.relative_humidity_pct !== undefined
       ? `${Math.round(weather.current.relative_humidity_pct)}%`
       : null;
+
+  const futureWatches =
+    weather && area.mode !== "VISUAL_ONLY"
+      ? evaluateWeatherRisks(weather, {
+        cropName,
+          areaLabel:
+            area.displayLabelEn ||
+            [area.municipality, area.district].filter(Boolean).join(", "),
+        })
+      : [];
 
   const nearbyReportsStatusLabel = nearbyReportsLoading
     ? language === "ne"
@@ -353,17 +370,77 @@ export function LocalContextPanel({
             <div className="rounded-xl bg-white p-2.5 ring-1 ring-stone-200/70">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold text-stone-800">
-                  {language === "ne" ? "सार्वजनिक बाली सूचना" : "Seasonal Alerts"}
+                  {language === "ne" ? "आगामी मौसम चेतावनी" : "Seasonal Alerts"}
                 </span>
                 <span className="font-mono text-[9px] text-stone-400">
-                  unavailable
+                  {weatherLoading
+                    ? language === "ne" ? "लोड हुँदैछ" : "Loading"
+                    : weatherEnvelope?.status === "available"
+                      ? futureWatches.length > 0
+                        ? language === "ne" ? "चेतावनी" : "Alerts"
+                        : language === "ne" ? "चेतावनी छैन" : "No seasonal alerts"
+                      : language === "ne" ? "उपलब्ध छैन" : "Unavailable"}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] text-stone-500">
-                {language === "ne"
-                  ? "सार्वजनिक बाली सूचना सेवा अझै जोडिएको छैन।"
-                  : "Public seasonal alerts endpoint not connected yet."}
-              </p>
+              {weatherLoading ? (
+                <p className="mt-1 text-[11px] text-stone-500">
+                  {language === "ne"
+                    ? "आगामी मौसम अनुमान खोजिँदैछ..."
+                    : "Checking future weather forecasts..."}
+                </p>
+              ) : weatherEnvelope?.status === "available" ? (
+                futureWatches.length > 0 ? (
+                  <ul className="mt-1.5 space-y-1.5">
+                    {futureWatches.slice(0, 5).map((watch) => (
+                      <li
+                        key={watch.dedupeKey}
+                        className="border-l-2 border-amber-400 pl-2"
+                      >
+                        <p className="text-[11px] font-bold text-stone-800">
+                          {watch.title}
+                        </p>
+                        <p className="text-[10px] text-stone-500">
+                          {new Date(watch.forecastTime).toLocaleDateString(
+                            language === "ne" ? "ne-NP" : "en-US",
+                            { month: "short", day: "numeric" }
+                          )}
+                          {" · "}
+                          {watch.description}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1 text-[11px] text-stone-500">
+                    {language === "ne"
+                      ? "आगामी दिनका लागि भारी वर्षा, आँधी वा कीरा कार्यकलाप चेतावनी भेटिएन।"
+                      : "No heavy rain, storm, or insect activity watch for the forecast days."}
+                  </p>
+                )
+              ) : (
+                <p className="mt-1 text-[11px] text-stone-500">
+                  {language === "ne"
+                    ? "आगामी मौसम चेतावनी उपलब्ध छैन।"
+                    : "Future weather alerts unavailable."}
+                </p>
+              )}
+              {weatherEnvelope && (
+                <p className="mt-1 text-[9px] text-stone-400">
+                  {weatherEnvelope.source} · {weatherEnvelope.geographic_resolution}
+                  {weatherEnvelope.retrieved_at
+                    ? ` · ${new Date(weatherEnvelope.retrieved_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                    : ""}
+                </p>
+              )}
+              {weatherEnvelope?.status === "unavailable" && (
+                <button
+                  type="button"
+                  onClick={onRefreshWeather}
+                  className="mt-2 text-[10px] font-semibold text-emerald-800 underline underline-offset-2"
+                >
+                  {language === "ne" ? "फेरि प्रयास" : "Try again"}
+                </button>
+              )}
             </div>
           </div>
 
