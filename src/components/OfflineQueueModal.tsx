@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { t } from "@/data/i18n";
 import { evaluateImageFile } from "@/lib/image-quality";
+import { MAX_OFFLINE_CASE_PHOTOS } from "@/lib/offline-store";
 import type {
   Language,
   OfflinePendingCase,
@@ -58,12 +59,12 @@ export function OfflineQueueModal({
   const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
-    const remaining = Math.max(0, 2 - photos.length);
+    const remaining = Math.max(0, MAX_OFFLINE_CASE_PHOTOS - photos.length);
     for (const file of files.slice(0, remaining)) {
       try {
         const { dataUrl } = await evaluateImageFile(file);
         setPhotos((prev) =>
-          prev.length >= 2
+          prev.length >= MAX_OFFLINE_CASE_PHOTOS
             ? prev
             : [
                 ...prev,
@@ -142,7 +143,7 @@ export function OfflineQueueModal({
       textNote: textNote.trim(),
       voiceNoteDataUrl: voiceDataUrl,
       voiceNoteDurationSec: voiceDuration,
-      photos: photos.slice(0, 2),
+      photos: photos.slice(0, MAX_OFFLINE_CASE_PHOTOS),
       status: "PENDING_REVIEW",
     });
     setPhotos([]);
@@ -189,14 +190,14 @@ export function OfflineQueueModal({
             />
             <button
               type="button"
-              disabled={photos.length >= 2}
+              disabled={photos.length >= MAX_OFFLINE_CASE_PHOTOS}
               onClick={() => fileInputRef.current?.click()}
               className="flex h-11 items-center justify-center gap-1.5 rounded-xl bg-white text-xs font-bold text-[#0F3D2E] ring-1 ring-stone-200 disabled:opacity-40"
             >
               <ImagePlus className="h-4 w-4" />
               {language === "ne"
-                ? `फोटो (${photos.length}/२)`
-                : `Photos (${photos.length}/2)`}
+                ? `फोटो (${photos.length}/${MAX_OFFLINE_CASE_PHOTOS})`
+                : `Photos (${photos.length}/${MAX_OFFLINE_CASE_PHOTOS})`}
             </button>
 
             {!isRecordingVoice ? (

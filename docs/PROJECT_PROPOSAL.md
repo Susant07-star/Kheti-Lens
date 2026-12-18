@@ -117,7 +117,7 @@ The final report should separate **Observed signs**, **Farmer-reported context**
 
 ### Flow 5 — Connectivity fallback
 
-If bandwidth weakens but remains usable, keep Live voice when possible and reduce frame size/cadence (never above 1 FPS). If fully offline, save only up to two farmer-selected photos and a short voice/text note locally, mark the case pending, and allow cancel/delete. After reconnect, ask before sending selected evidence for a new asynchronous AI triage. Do not record full video in the offline fallback. A separate local session-video export may be offered only as an optional secondary feature, with explicit recording consent, user review, and no automatic cloud upload. Upload a PDF/report or evidence images to Supabase only after separate cloud-storage consent.
+If bandwidth weakens but remains usable, keep Live voice when possible and reduce frame size/cadence (never above 1 FPS). If fully offline, save only up to six farmer-selected photos and a short voice/text note locally, mark the case pending, and allow cancel/delete. After reconnect, ask before sending selected evidence for a new asynchronous AI triage. Do not record full video in the offline fallback. A separate local session-video export may be offered only as an optional secondary feature, with explicit recording consent, user review, and no automatic cloud upload. Upload a PDF/report or evidence images to Supabase only after separate cloud-storage consent.
 
 ### Mermaid flowchart
 
@@ -256,7 +256,7 @@ flowchart TD
  [Healthy/unclear] -> [No invented diagnosis; reassure or request clearer evidence]
  [Product question] -> [Photograph label -> Live reads directions -> ask JTA/doctor advice -> review credible product sources -> same-unit mix math only for a supported per-water rate -> skip crop triage/PDF]
  [No area]         -> [Visual-only triage; local context unavailable]
- [Offline]         -> [2 selected photos + short note; pending; ask before AI review]
+ [Offline]         -> [Up to 6 selected photos + short note; pending; ask before AI review]
 ```
 
 ## 3. Safety and trust are product features
@@ -292,7 +292,7 @@ The assistant is a **triage and referral tool**, not a definitive diagnostic aut
 | Referral actions | Verified contact records plus user-triggered native `tel:` and prefilled `sms:` intents; include copy fallbacks |
 | Map UI | A compact Leaflet map of the farmer-confirmed location is in scope; distinguish precise GPS from approximate administrative-area markers. Do not add outbreak layers or broad map analytics |
 | Guided evidence capture | Browser camera preview plus lightweight local blur/brightness checks during short capture windows requested by Live; up to six passing evidence frames per session for MVP, temporary by default |
-| Local fallback | Browser storage for up to two offline-selected photos and a short voice/text note; no full offline video recording |
+| Local fallback | Browser storage for up to six offline-selected photos and a short voice/text note; no full offline video recording |
 | Optional session video | Local-only recording may be added as a secondary feature with separate explicit consent, device/storage checks, review, and delete controls; never required for triage or uploaded by default |
 | Runtime validation | TypeScript types and runtime schema validation before rendering, branching, or generating the PDF |
 
@@ -343,7 +343,7 @@ The validated triage contract includes: canonical `triage_state`; nullable `seve
 | Data | Device | Cloud |
 |---|---|---|
 | Live consultation media | Camera preview and microphone access are permission-based | Streamed camera frames (no more than 1 FPS) and microphone audio are transmitted to Gemini for processing during a consented consultation |
-| Offline evidence | Up to two farmer-selected photos and a short voice/text note are saved locally; the case is marked pending | Submit selected evidence for AI review only when the farmer chooses to do so after reconnecting; cloud storage requires separate consent |
+| Offline evidence | Up to six farmer-selected photos and a short voice/text note are saved locally; the case is marked pending | Submit selected evidence for AI review only when the farmer chooses to do so after reconnecting; cloud storage requires separate consent |
 | Guided evidence frames | Up to six frames pass local quality checks and are held temporarily for the current case | Sent to the final AI assessment only after the user has consented to that processing; no Supabase upload without separate storage consent |
 | Summary PDF | Generated on request from validated findings and source-labeled context | Remains local unless the farmer explicitly chooses a partner handoff; the private case PDF is readable only by the farmer and that partner's active members |
 | Shared crop case | Farmer reviews the partner, shared fields, and consent before sending | Persist ticket code, farmer name/verified email, coarse confirmed area, validated report, and PDF under RLS; no exact GPS; generic in-app notifications |
@@ -376,7 +376,7 @@ The official rules allow pre-event brainstorming, research, tool installation, a
 7. A safe result card with observed signs, farmer-reported context, evidence quality, uncertainty, source-labeled local context, and low-risk next steps. Live reads only the validated report fields; UI/PDF remain the authoritative report.
 8. Both action branches: severe cases show verified human referral, user-triggered `tel:`/prefilled `sms:` intents, and immediate precautions; manageable cases show verified IPM and adviser-reviewed multi-week monitoring/red flags.
 9. A downloadable lightweight **English Summary PDF** generated with jsPDF, containing captured symptom views, confirmed-area context, sources/timestamps, findings, and action plan. Nepali remains available in the UI and voice readout. No full-video/ZIP bundle in the primary flow.
-10. A weak/offline fallback that reduces frame size/cadence while keeping voice where possible; fully offline, save up to two selected photos plus a short voice/text note locally, mark pending, and ask before asynchronous review after reconnect.
+10. A weak/offline fallback that reduces frame size/cadence while keeping voice where possible; fully offline, save up to six selected photos plus a short voice/text note locally, mark pending, and ask before asynchronous review after reconnect.
 11. A clear privacy explanation: Live media and final evidence are AI-processed with consent; exact location, cloud storage, and optional local video recording are separate choices.
 12. The current code also includes a consented JTA handoff: a signed-in farmer can select an active verified partner in the confirmed district/municipality, create a unique ticket, and share the farmer identity, report, coarse area, and private PDF. The partner can message the farmer and explicitly approve a written response; the farmer sees only approved advice in that ticket's history. **This slice is implemented but still needs Supabase setup and role-based acceptance checks before it is presented as a working demo.** Reopened-ticket AI Q&A and case-event push alerts are not implemented; existing weather/alert web-push is separate. Sharing withdrawal and retention/deletion controls are also not implemented.
 

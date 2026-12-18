@@ -49,8 +49,6 @@ export function AccountAccessGate({
   const [accountType, setAccountType] = useState<SignupAccountType>("farmer");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [showCases, setShowCases] = useState(false);
-  const [unreadCaseCount, setUnreadCaseCount] = useState(0);
   const suppressAuthEvents = useRef(false);
 
   const loadUser = useCallback(async (user: User) => {
@@ -119,14 +117,6 @@ export function AccountAccessGate({
       setState({ status: "error", message: "Supabase sign-in is not configured. Add the project URL and anon key to the app environment." });
     }
   }, [loadUser]);
-
-  useEffect(() => {
-    if (state.status !== "farmer") return;
-    let active = true;
-    void getSupabaseBrowserClient().from("case_notifications").select("id", { count: "exact", head: true }).is("read_at", null)
-      .then(({ count }) => { if (active) setUnreadCaseCount(count ?? 0); });
-    return () => { active = false; };
-  }, [state.status, showCases]);
 
   async function submitCredentials(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -248,8 +238,6 @@ export function AccountAccessGate({
     await getSupabaseBrowserClient().auth.signOut();
     setName("");
     setOrganization("");
-    setShowCases(false);
-    setUnreadCaseCount(0);
     setNotice(null);
     setState({ status: "sign_in" });
   }
@@ -272,16 +260,7 @@ export function AccountAccessGate({
                   : "Welcome back";
 
   if (state.status === "farmer") {
-    if (showCases) return <PartnerCasePortal mode="farmer" onSignOut={() => void signOut()} onBack={() => setShowCases(false)} />;
-    return (
-      <>
-        <div className="flex items-center justify-between gap-3 border-b border-emerald-950/10 bg-white px-4 py-2 text-sm">
-          <p className="truncate text-stone-700">Farmer: <strong>{state.profile.display_name}</strong><span className="ml-2 text-stone-500">{state.user.email}</span></p>
-          <div className="flex shrink-0 gap-1"><button type="button" onClick={() => setShowCases(true)} className="rounded-lg px-3 py-2 font-semibold text-emerald-900 hover:bg-emerald-50">My crop cases{unreadCaseCount > 0 ? ` · ${unreadCaseCount} new` : ""}</button><button type="button" onClick={() => void signOut()} className="rounded-lg px-3 py-2 font-semibold text-emerald-900 hover:bg-emerald-50">Sign out</button></div>
-        </div>
-        {children}
-      </>
-    );
+    return <PartnerCasePortal mode="farmer" onSignOut={() => void signOut()} onProfileUpdated={(displayName) => setState((current) => current.status === "farmer" ? { ...current, profile: { ...current.profile, display_name: displayName } } : current)} dashboardContent={children} />;
   }
   if (state.status === "admin") return <OrganizationAdminReview onSignOut={() => void signOut()} />;
   if (state.status === "adviser") {

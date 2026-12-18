@@ -5,6 +5,7 @@ import type { OfflinePendingCase } from "@/types/ui";
 const DB_NAME = "kheti_lens_offline_db";
 const DB_VERSION = 1;
 const STORE_NAME = "pending_cases";
+export const MAX_OFFLINE_CASE_PHOTOS = 6;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -49,7 +50,7 @@ export async function saveOfflineCase(
 ): Promise<void> {
   const bounded: OfflinePendingCase = {
     ...pendingCase,
-    photos: pendingCase.photos.slice(0, 2),
+    photos: pendingCase.photos.slice(0, MAX_OFFLINE_CASE_PHOTOS),
   };
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
