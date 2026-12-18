@@ -4,25 +4,25 @@ import { useEffect, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
 
 export default function AuthCallbackPage() {
-  const [message, setMessage] = useState("Checking your email link…");
+  const [message, setMessage] = useState("Completing sign-in…");
 
   useEffect(() => {
     let active = true;
     const code = new URLSearchParams(window.location.search).get("code");
     if (!code) {
-      setMessage("This sign-in link is incomplete or expired. Return to Kheti Lens and request a new one.");
+      setMessage("This sign-in response is incomplete or expired. Return to Kheti Lens and try again.");
       return;
     }
 
     void getSupabaseBrowserClient().auth.exchangeCodeForSession(code).then(({ error }) => {
       if (!active) return;
       if (error) {
-        setMessage("This sign-in link has expired or was already used. Return to Kheti Lens and request a new one.");
+        setMessage("Sign-in could not be completed. Return to Kheti Lens and try again.");
       } else {
         window.location.replace("/");
       }
     }).catch(() => {
-      if (active) setMessage("Sign-in could not be completed. Return to Kheti Lens and request a new link.");
+      if (active) setMessage("Sign-in could not be completed. Return to Kheti Lens and try again.");
     });
 
     return () => { active = false; };
