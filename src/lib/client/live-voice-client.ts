@@ -91,6 +91,7 @@ export interface LiveVoiceConnectParams {
   greetingText?: string;
   tokenEndpoint?: string;
   authorizationToken?: string;
+  sessionId?: string;
 }
 
 export interface WebSocketLike {
@@ -666,6 +667,7 @@ export class LiveVoiceSessionClient {
           language: this.lastConnectParams.language,
           crop: this.lastConnectParams.crop,
           area_label: this.lastConnectParams.areaLabel,
+          session_id: this.lastConnectParams.sessionId,
           resumption_handle: isResuming ? this.resumptionHandle : undefined,
         }),
       });

@@ -35,7 +35,9 @@ export type LiveToolName =
   | "capture_product_label"
   | "research_product_label"
   | "calculate_label_mix"
-  | "resume_crop_triage";
+  | "resume_crop_triage"
+  | "request_final_triage"
+  | "send_case_to_nearest_jta";
 
 export type LiveToolParameterProperty =
   | {
@@ -68,7 +70,7 @@ export type LiveToolCallHandler = (
 
 export interface LiveTokenRequestPayload {
   language?: LiveSessionLanguage;
-  mode?: "adviser_scribe";
+  mode?: "adviser_scribe" | "case_follow_up";
   scribe_context?: string;
   crop?: string;
   area_label?: string;

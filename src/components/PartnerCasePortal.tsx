@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, LogOut, Menu, RefreshCw, Search, UserRound, X } from "lucide-react";
 import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
 import { CaseVoiceScribe } from "@/components/CaseVoiceScribe";
+import { CaseVoiceFollowUp } from "@/components/CaseVoiceFollowUp";
 import { FarmerDashboardControlsProvider } from "@/components/FarmerDashboardControls";
 import { t } from "@/data/i18n";
 import type { Language } from "@/types/ui";
@@ -23,6 +24,7 @@ type CaseRow = {
   last_activity_at: string;
 };
 type Message = { id: string; author_id: string | null; sender_type: string; body: string; created_at: string };
+type VoiceSession = { id: string; mode: string; model_used: string | null; prompt_version: string | null; context_snapshot: string; metadata: { provider?: string; reconnect_count?: number }; transcript: Array<{ speaker: string; text: string }>; started_at: string; ended_at: string | null };
 type MedicationDetail = Record<string, string>;
 type AdviserReport = {
   id: string;
@@ -85,6 +87,7 @@ export function PartnerCasePortal({
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [selected, setSelected] = useState<CaseRow | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [voiceSessions, setVoiceSessions] = useState<VoiceSession[]>([]);
   const [reports, setReports] = useState<AdviserReport[]>([]);
   const [partnerNames, setPartnerNames] = useState<string[]>([]);
   const [unreadCaseIds, setUnreadCaseIds] = useState<string[]>([]);
@@ -160,20 +163,23 @@ export function PartnerCasePortal({
     setSelected(item);
     setNotice(null);
     setMessages([]);
+    setVoiceSessions([]);
     setReports([]);
     setPendingDraftId(null);
     setSummary("");
     setPdfUrl(null);
     setPdfLoading(Boolean(item.consented_pdf_path));
     const client = getSupabaseBrowserClient();
-    const [messageResult, reportResult] = await Promise.all([
+    const [messageResult, reportResult, voiceSessionResult] = await Promise.all([
       client.from("case_messages").select("id, author_id, sender_type, body, created_at").eq("case_id", item.id).order("created_at"),
       client.from("adviser_reports").select("id, version, status, adviser_summary, medication_decision, medication_details, created_at").eq("case_id", item.id).order("version", { ascending: false }),
+      client.from("case_voice_sessions").select("id, mode, model_used, prompt_version, context_snapshot, metadata, transcript, started_at, ended_at").eq("case_id", item.id).order("started_at", { ascending: false }).limit(10),
     ]);
     if (requestId !== caseRequestId.current) return;
     if (messageResult.error || reportResult.error) setNotice("Could not load this ticket conversation.");
     const nextReports = (reportResult.data ?? []) as AdviserReport[];
     setMessages((messageResult.data ?? []) as Message[]);
+    setVoiceSessions((voiceSessionResult.data ?? []) as VoiceSession[]);
     setReports(nextReports);
 
     if (mode === "adviser") {
@@ -522,6 +528,7 @@ export function PartnerCasePortal({
 
               {mode === "farmer" && latestApproved && <ApprovedReport report={latestApproved} />}
               {mode === "farmer" && !latestApproved && <p className="rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-950">This case is waiting for an adviser-approved response. No treatment or medication recommendation has been sent.</p>}
+              {mode === "farmer" && <CaseVoiceFollowUp key={selected.id} caseId={selected.id} />}
 
               <article className="rounded-2xl bg-white p-4 shadow-xs ring-1 ring-stone-200/80 sm:p-5">
                 <h3 className="font-extrabold text-stone-900">Case history and updates</h3>
@@ -529,6 +536,7 @@ export function PartnerCasePortal({
                   {messages.length === 0 && <p className="text-sm text-stone-500">No updates yet.</p>}
                   {messages.map((item) => <div key={item.id} className={`rounded-xl p-3 ${item.sender_type === mode ? "ml-4 bg-emerald-50 sm:ml-8" : "mr-4 bg-stone-50 sm:mr-8"}`}><p className="text-xs font-bold capitalize text-stone-500">{item.sender_type} · {new Date(item.created_at).toLocaleString()}</p><p className="mt-1 whitespace-pre-wrap text-sm leading-6 text-stone-800">{item.body}</p></div>)}
                 </div>
+                {mode === "adviser" && voiceSessions.length > 0 && <details className="mt-3 rounded-xl border border-stone-200 bg-stone-50 p-3"><summary className="cursor-pointer text-sm font-semibold text-stone-800">Saved voice session transcripts ({voiceSessions.length})</summary><div className="mt-3 max-h-72 space-y-3 overflow-y-auto">{voiceSessions.map((saved) => <article key={saved.id} className="border-t border-stone-200 pt-3"><p className="text-xs text-stone-500">{saved.mode === "adviser_scribe" ? "Adviser scribe" : "Farmer follow-up"} · {new Date(saved.started_at).toLocaleString()} · {saved.metadata?.provider ?? "gemini_live"} · {saved.model_used ?? "model unavailable"}{saved.prompt_version ? ` · ${saved.prompt_version}` : ""}{typeof saved.metadata?.reconnect_count === "number" ? ` · ${saved.metadata.reconnect_count} reconnects` : ""}{saved.ended_at ? " · complete" : " · interrupted"}</p>{saved.transcript.map((turn, index) => <p key={`${saved.id}-${index}`} className="mt-1 whitespace-pre-wrap text-sm leading-5 text-stone-700"><strong className="capitalize">{turn.speaker}:</strong> {turn.text}</p>)}{saved.context_snapshot && <details className="mt-2 rounded-lg bg-white p-2"><summary className="cursor-pointer text-xs font-semibold text-stone-700">Case context supplied to Live</summary><pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-stone-600">{saved.context_snapshot}</pre></details>}</article>)}</div></details>}
                 <form onSubmit={(event) => void sendMessage(event)} className="mt-4 flex flex-col gap-2 sm:flex-row">
                   <textarea aria-label="Case message" maxLength={5000} value={message} onChange={(event) => setMessage(event.target.value)} placeholder={mode === "farmer" ? "Ask a follow-up question…" : "Ask the farmer for more information or send an update…"} className="min-h-12 flex-1 rounded-xl border border-stone-300 p-3 text-sm" required />
                   <button disabled={busy || !message.trim()} className="min-h-11 rounded-xl bg-emerald-900 px-4 py-3 text-sm font-bold text-white disabled:opacity-50">Send update</button>

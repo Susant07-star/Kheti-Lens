@@ -20,6 +20,7 @@ import type {
   UiConfirmedArea,
 } from "@/types/ui";
 import type { FinalTriageReport } from "@/types/triage";
+import type { VoiceHandoffHandler } from "@/lib/client/crop-case-handoff";
 
 function buildGoogleMapsUrls(query: string, apiKey: string, coordinates?: string) {
   const mapQuery = coordinates ?? query;
@@ -340,6 +341,7 @@ interface TriageResultViewProps {
   onRetryAgricultureContacts: () => void;
   onRetakeScan: () => void;
   onStartNewCase: () => void;
+  onRegisterVoiceHandoff: (handler: VoiceHandoffHandler | null) => void;
 }
 
 export function TriageResultView({
@@ -358,6 +360,7 @@ export function TriageResultView({
   onRetryAgricultureContacts,
   onRetakeScan,
   onStartNewCase,
+  onRegisterVoiceHandoff,
 }: TriageResultViewProps) {
   const copy = t(language);
   const isNepali = language === "ne";
@@ -561,6 +564,8 @@ export function TriageResultView({
         area={area}
         result={result}
         farmerNotes={farmerNotes}
+        pregeneratedPdfPromise={pregeneratedPdfPromise}
+        onRegisterVoiceHandoff={onRegisterVoiceHandoff}
         pdfInput={{
           area,
           evidenceFrames: evidenceFrames.filter((frame) => frame.quality.passed).slice(0, 6),

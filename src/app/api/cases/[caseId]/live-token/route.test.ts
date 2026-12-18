@@ -25,11 +25,13 @@ vi.mock("@/lib/server/env", () => ({
 
 const CASE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const USER_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const SESSION_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
 function routeRequest() {
   return POST(new Request(`https://app.test/api/cases/${CASE_ID}/live-token`, {
     method: "POST",
     headers: { Authorization: "Bearer adviser-session" },
+    body: JSON.stringify({ session_id: SESSION_ID }),
   }), { params: Promise.resolve({ caseId: CASE_ID }) });
 }
 
@@ -62,7 +64,9 @@ describe("POST /api/cases/[caseId]/live-token", () => {
     const fetchMock = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json([{ account_type: "adviser", access_status: "active" }]))
       .mockResolvedValueOnce(Response.json([{ organization_id: "org-1", farmer_report: { crop_name: "potato", summary: "Leaf spots" }, confirmed_area: { district: "Chitwan", municipality: "Bharatpur" } }]))
-      .mockResolvedValueOnce(Response.json([{ organization_id: "org-1" }]));
+      .mockResolvedValueOnce(Response.json([{ organization_id: "org-1" }]))
+      .mockResolvedValueOnce(Response.json([{ id: SESSION_ID, mode: "adviser_scribe", ended_at: null }]))
+      .mockResolvedValueOnce(Response.json([{ id: SESSION_ID }]));
     vi.stubGlobal("fetch", fetchMock);
     vi.mocked(provisionLiveEphemeralToken).mockResolvedValueOnce({
       token: "auth_tokens/test",
@@ -79,6 +83,12 @@ describe("POST /api/cases/[caseId]/live-token", () => {
       mode: "adviser_scribe",
       scribe_context: expect.stringContaining("potato"),
     }));
+    expect(fetchMock.mock.calls[4][0]).toContain("case_voice_sessions?");
+    expect(JSON.parse(String(fetchMock.mock.calls[4][1]?.body))).toMatchObject({
+      context_snapshot: expect.stringContaining("potato"),
+      prompt_version: "adviser_scribe_v1",
+      model_used: "gemini-4-live",
+    });
   });
 
   it("rejects a case outside the adviser's active organization", async () => {

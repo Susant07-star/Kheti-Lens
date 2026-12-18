@@ -23,6 +23,21 @@ describe("provisionLiveEphemeralToken", () => {
     expect(setup.systemInstruction.parts[0].text).toContain("Farmer reported leaf spots.");
   });
 
+  it("builds a ticket-follow-up setup grounded only in approved case context", () => {
+    const setup = buildLiveBidiSetup({
+      model: "gemini-4-live",
+      language: "ne",
+      mode: "case_follow_up",
+      scribeContext: '{"latest_approved_adviser_report":null}',
+    });
+    const instruction = setup.systemInstruction.parts[0].text;
+    expect(setup.tools).toEqual([]);
+    expect(instruction).toContain("Only the latest approved adviser response is adviser guidance");
+    expect(instruction).toContain("Never add a diagnosis, medication decision");
+    expect(instruction).toContain("do not claim to have sent it");
+    expect(instruction).toContain("latest_approved_adviser_report");
+  });
+
   it("provisions a constrained v1beta ephemeral token without exposing server API keys and omits thinkingLevel", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
       new Response(
@@ -76,6 +91,8 @@ describe("provisionLiveEphemeralToken", () => {
       "research_product_label",
       "calculate_label_mix",
       "resume_crop_triage",
+      "request_final_triage",
+      "send_case_to_nearest_jta",
     ]);
     expect(declarations[0].parameters.properties.plant_part_id.enum).toEqual([
       "whole_plant",
@@ -112,6 +129,8 @@ describe("provisionLiveEphemeralToken", () => {
     expect(liveInstruction).toContain("unverified references");
     expect(liveInstruction).toContain("use calculate_label_mix");
     expect(liveInstruction).toContain("ask how many liters of water");
+    expect(liveInstruction).toContain("Do not treat this as permission to share anything");
+    expect(liveInstruction).toContain("Only after an explicit affirmative answer");
     expect(sentBody.bidiGenerateContentSetup).not.toHaveProperty(
       "thinkingConfig"
     );
@@ -179,11 +198,11 @@ describe("provisionLiveEphemeralToken", () => {
 });
 
 describe("POST /api/live/token", () => {
-  it("rejects adviser scribe mode outside the case-authorized route", async () => {
+  it.each(["adviser_scribe", "case_follow_up"])("rejects %s mode outside the case-authorized route", async (mode) => {
     const response = await POST(new Request("http://localhost/api/live/token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "adviser_scribe", scribe_context: "arbitrary context" }),
+      body: JSON.stringify({ mode, scribe_context: "arbitrary context" }),
     }));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ code: "USE_CASE_SCRIBE_ROUTE" });

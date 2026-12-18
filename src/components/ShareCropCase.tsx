@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getSupabaseBrowserClient } from "@/lib/client/supabase-browser";
-import { fetchEvidencePacketPdfBlob, type EvidencePacketPdfInput } from "@/lib/summary-pdf";
+import { createCropCaseForPartner, findNearestDashboardPartner, type VoiceHandoffHandler } from "@/lib/client/crop-case-handoff";
+import type { EvidencePacketPdfInput } from "@/lib/summary-pdf";
 import type { FinalTriageReport } from "@/types/triage";
 
 const DEMO_CONTACT_MODE = process.env.NEXT_PUBLIC_AGRICULTURE_CONTACTS_MODE === "demo";
@@ -14,11 +15,15 @@ export function ShareCropCase({
   area,
   result,
   farmerNotes,
+  pregeneratedPdfPromise,
+  onRegisterVoiceHandoff,
 }: Readonly<{
   pdfInput: EvidencePacketPdfInput;
   area: EvidencePacketPdfInput["area"];
   result: FinalTriageReport | null;
   farmerNotes: string;
+  pregeneratedPdfPromise?: Promise<Blob> | null;
+  onRegisterVoiceHandoff: (handler: VoiceHandoffHandler | null) => void;
 }>) {
   const [open, setOpen] = useState(false);
   const [partners, setPartners] = useState<Partner[]>([]);
@@ -29,6 +34,7 @@ export function ShareCropCase({
   const [notice, setNotice] = useState<string | null>(null);
   const [ticketCode, setTicketCode] = useState<string | null>(null);
   const [ticketCreated, setTicketCreated] = useState(false);
+  const submissionLock = useRef(false);
 
   useEffect(() => {
     if (!open || !area.district || !area.municipality) return;
@@ -51,86 +57,74 @@ export function ShareCropCase({
     return () => { active = false; };
   }, [open, area.district, area.municipality]);
 
-  async function submit() {
-    if (!partnerId || !consented || !result) return;
+  async function submit(targetPartnerId = partnerId, hasConsent = consented) {
+    if (!targetPartnerId || !hasConsent || !result) return null;
+    if (submissionLock.current) return { ok: false, error: "Case submission is already in progress." };
+    submissionLock.current = true;
     setBusy(true);
     setNotice(null);
     try {
-      const client = getSupabaseBrowserClient();
-      const { data: { user } } = await client.auth.getUser();
-      if (!user || user.is_anonymous) throw new Error("Sign in with your verified email before sharing a case.");
-      const { data: profile } = await client.from("account_profiles").select("display_name").eq("user_id", user.id).single();
-      if (!profile?.display_name || !user.email) throw new Error("Complete your named, verified-email profile before sharing a case.");
-
-      // Generate before creating the ticket and strip exact coordinates before the PDF request.
-      const sharePdfInput: EvidencePacketPdfInput = {
-        ...pdfInput,
-        area: {
-          ...pdfInput.area,
-          latitude: null,
-          longitude: null,
-          elevationMeters: null,
-          elevationSource: null,
-          preciseGpsConsentedForQuery: false,
-        },
-      };
-      const pdf = await fetchEvidencePacketPdfBlob(sharePdfInput);
-      if (pdf.size > 8 * 1024 * 1024) throw new Error("The PDF is too large to upload. Download it and try again with fewer photos.");
-      const { data: row, error: insertError } = await client
-        .from("farmer_cases")
-        .insert({
-          farmer_id: user.id,
-          farmer_name: profile.display_name,
-          farmer_email: user.email.toLowerCase(),
-          organization_id: partnerId,
-          status: "open",
-          farmer_report: {
-            crop_name: result.crop_name,
-            triage_state: result.triage_state,
-            summary: result.summary,
-            observed_signs: result.observed_signs,
-            possible_causes: result.possible_causes,
-            uncertainty: result.uncertainty,
-            safe_next_step: result.safe_next_step,
-            farmer_notes: farmerNotes,
-            report_created_at: new Date().toISOString(),
-          },
-          confirmed_area: {
-            mode: area.mode,
-            district: area.district,
-            municipality: area.municipality,
-            ward: area.ward,
-            locality_label: area.displayLabelEn,
-            confirmed_at: area.confirmedAt,
-          },
-          share_consent_at: new Date().toISOString(),
-        })
-        .select("id, ticket_code")
-        .single();
-      if (insertError || !row) throw new Error("Could not create the case. Check the account database setup and try again.");
-      setTicketCode(row.ticket_code);
-      setTicketCreated(true);
-
-      const path = `${row.id}/summary.pdf`;
-      const { error: uploadError } = await client.storage.from("case-pdfs").upload(path, pdf, {
-        contentType: "application/pdf",
-        upsert: false,
+      const submission = await createCropCaseForPartner({
+        partnerId: targetPartnerId,
+        area,
+        result,
+        farmerNotes,
+        pdfInput,
+        pdfPromise: pregeneratedPdfPromise,
       });
-      if (uploadError) {
-        setTicketCode(row.ticket_code);
-        setNotice(`Ticket ${row.ticket_code} was created, but its PDF could not be uploaded. The JTA can still read the case details. Download the PDF for your records.`);
-        return;
+      setTicketCode(submission.ticketCode);
+      setTicketCreated(true);
+      setPartnerId(targetPartnerId);
+      if (!submission.pdfUploaded) {
+        setNotice(`Ticket ${submission.ticketCode} was created, but the PDF could not be uploaded or linked. The JTA can still read the case details.`);
+      } else {
+        setNotice(`Ticket ${submission.ticketCode} sent. You can find updates in My crop cases.`);
       }
-      const { error: linkError } = await client.from("farmer_cases").update({ consented_pdf_path: path }).eq("id", row.id);
-      if (linkError) setNotice(`Ticket ${row.ticket_code} was created, but PDF access could not be linked. The JTA can still read the case details.`);
-      else setNotice(`Ticket ${row.ticket_code} sent. You can find updates in My crop cases.`);
       setConsented(false);
+      return submission;
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Could not send this case.");
+      const message = error instanceof Error ? error.message : "Could not send this case.";
+      setNotice(message);
+      return { ok: false, error: message };
     } finally {
+      submissionLock.current = false;
       setBusy(false);
     }
   }
+
+  const sendByVoice = useCallback<VoiceHandoffHandler>(async (confirmation) => {
+    if (confirmation !== "explicit_yes") return { ok: false, error: "Farmer confirmation is required." };
+    if (!result) return { ok: false, error: "A validated crop result is not available." };
+    if (!pregeneratedPdfPromise) return { ok: false, error: "The PDF is not ready. Do not share the case yet." };
+    if (ticketCreated) return { ok: false, error: `This case was already created${ticketCode ? ` as ${ticketCode}` : ""}. Do not submit it again.` };
+    try {
+      try {
+        await pregeneratedPdfPromise;
+      } catch {
+        return { ok: false, error: "The PDF could not be generated. Do not submit the case." };
+      }
+      const contacts = pdfInput.agricultureContactsEnvelope?.data?.contacts ?? [];
+      const match = await findNearestDashboardPartner(area, contacts);
+      if (!match) return { ok: false, error: "No matching active JTA/Krishi Gyan Kendra dashboard partner was found for the nearest listed office." };
+      const submission = await submit(match.partner.id, true);
+      if (!submission || !("ticketCode" in submission)) return submission ?? { ok: false, error: "Case submission did not complete." };
+      return {
+        ok: true,
+        case_id: submission.caseId,
+        ticket_code: submission.ticketCode,
+        partner_name: match.partner.display_name,
+        pdf_uploaded: submission.pdfUploaded,
+        destination: "selected partner's adviser case queue",
+      };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "Could not send this case." };
+    }
+  }, [area, farmerNotes, pdfInput, pregeneratedPdfPromise, result, ticketCode, ticketCreated]);
+
+  useEffect(() => {
+    onRegisterVoiceHandoff(sendByVoice);
+    return () => onRegisterVoiceHandoff(null);
+  }, [onRegisterVoiceHandoff, sendByVoice]);
 
   return (
     <section className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-xs">

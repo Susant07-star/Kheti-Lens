@@ -22,6 +22,7 @@ import {
 } from "@/lib/offline-store";
 import { toContactSearchArea } from "@/lib/agriculture-contact-utils";
 import { fetchEvidencePacketPdfBlob } from "@/lib/summary-pdf";
+import { findNearestDashboardPartner, type VoiceHandoffHandler } from "@/lib/client/crop-case-handoff";
 import type {
   AgricultureContactsContextData,
   ContextEnvelope,
@@ -107,6 +108,9 @@ function KhetiLensAppContent() {
   const [productHelpMode, setProductHelpMode] = useState(false);
   const liveClientRef = useRef<LiveVoiceSessionClient | null>(null);
   const cameraToolHandlerRef = useRef<LiveToolCallHandler | null>(null);
+  const voiceHandoffHandlerRef = useRef<VoiceHandoffHandler | null>(null);
+  const runVoiceTriageRef = useRef<() => Promise<Record<string, unknown>>>(async () => ({ ok: false, error: "Crop triage is unavailable." }));
+  const voiceTriageLockRef = useRef(false);
   const productLabelDirectionsCapturedRef = useRef(false);
   const activeTurnSpeakerRef = useRef<"farmer" | "assistant" | null>(null);
   const injectedWeatherKeyRef = useRef<string | null>(null);
@@ -624,6 +628,19 @@ function KhetiLensAppContent() {
             return { ok: true, product_help_mode: "closed", crop_triage: "active" };
           }
 
+          if (name === "request_final_triage") {
+            return runVoiceTriageRef.current();
+          }
+
+          if (name === "send_case_to_nearest_jta") {
+            if (args.confirmation !== "explicit_yes") {
+              return { ok: false, error: "The farmer's explicit yes to sharing is required." };
+            }
+            return voiceHandoffHandlerRef.current
+              ? voiceHandoffHandlerRef.current("explicit_yes")
+              : { ok: false, error: "The case sharing action is not ready." };
+          }
+
           if (name === "stop_camera_scan" && !cameraToolHandlerRef.current) {
             return { ok: true, camera_active: false };
           }
@@ -819,6 +836,10 @@ function KhetiLensAppContent() {
     []
   );
 
+  const handleRegisterVoiceHandoff = useCallback((handler: VoiceHandoffHandler | null) => {
+    voiceHandoffHandlerRef.current = handler;
+  }, []);
+
   const handleProductLabelPanelCaptured = useCallback(
     (panel: ProductLabelPanelId) => {
       productLabelDirectionsCapturedRef.current = panel === "directions";
@@ -840,7 +861,11 @@ function KhetiLensAppContent() {
     setStage("SCAN");
   }, []);
 
-  const handleRunFinalTriage = async () => {
+  const handleRunFinalTriage = async (): Promise<Record<string, unknown>> => {
+    if (productHelpMode) return { ok: false, error: "Product help is active; crop triage and PDF sharing are disabled for this request." };
+    if (triageResult) return { ok: false, error: "A result already exists for this scan." };
+    if (voiceTriageLockRef.current) return { ok: false, error: "Final triage is already running." };
+    voiceTriageLockRef.current = true;
     setIsSubmittingTriage(true);
     setTriageError(null);
     try {
@@ -859,8 +884,9 @@ function KhetiLensAppContent() {
         .filter((frame) => frame.quality.passed)
         .slice(0, 6);
 
+      let warmupPromise: Promise<Blob> | null = null;
       if (confirmedArea) {
-        const warmupPromise = fetchEvidencePacketPdfBlob({
+        warmupPromise = fetchEvidencePacketPdfBlob({
           area: confirmedArea,
           evidenceFrames: passingFrames,
           ledger,
@@ -927,20 +953,92 @@ function KhetiLensAppContent() {
         throw new Error("Final triage returned an invalid result. Please retry.");
       }
 
-      setTriageResult(payload.report as FinalTriageReport);
-      disconnectLiveVoice();
+      const report = payload.report as FinalTriageReport;
+      setTriageResult(report);
       setResultVisited(true);
       setStage("RESULT");
+      let pdfReady = false;
+      if (warmupPromise) {
+        try {
+          await warmupPromise;
+          pdfReady = true;
+        } catch {
+          pdfReady = false;
+        }
+      }
+
+      let contactEnvelope = agricultureContactsEnvelope;
+      if (
+        confirmedArea && confirmedArea.mode !== "VISUAL_ONLY" &&
+        (!contactEnvelope || contactEnvelope.status === "loading")
+      ) {
+        try {
+          const contactsResponse = await fetch("/api/research/contacts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ area: toContactSearchArea(confirmedArea) }),
+          });
+          if (contactsResponse.ok) {
+            contactEnvelope = await contactsResponse.json() as ContextEnvelope<AgricultureContactsContextData>;
+            setAgricultureContactsEnvelope(contactEnvelope);
+          }
+        } catch {
+          // Contact lookup failure is returned as unavailable context below.
+        }
+      }
+
+      let nearestJta: Record<string, unknown> | null = null;
+      if (pdfReady && confirmedArea && contactEnvelope?.data?.contacts) {
+        try {
+          const match = await findNearestDashboardPartner(confirmedArea, contactEnvelope.data.contacts);
+          if (match) {
+            nearestJta = {
+              name: match.partner.display_name,
+              organization_type: match.partner.organization_type,
+              source_name: match.contact.source_title,
+              source_url: match.contact.source_url,
+              is_demo: match.partner.is_demo,
+              dashboard_available: true,
+            };
+          }
+        } catch {
+          nearestJta = null;
+        }
+      }
+      const resultContext = {
+        triage_state: report.triage_state,
+        severity: report.severity,
+        crop_name: report.crop_name,
+        evidence_quality: report.evidence_quality,
+        summary: report.summary,
+        observed_signs: report.observed_signs,
+        possible_causes: report.possible_causes,
+        uncertainty: report.uncertainty,
+        safe_next_step: report.safe_next_step,
+      };
+      return {
+        ok: true,
+        report: resultContext,
+        pdf_ready: pdfReady,
+        nearest_dashboard_jta: nearestJta,
+        sharing_requires_new_explicit_yes: true,
+      };
     } catch (error) {
+      const message = error instanceof Error
+        ? error.message
+        : "Final triage could not be completed. Please retry or contact a local agriculture adviser.";
       setTriageError(
-        error instanceof Error
-          ? error.message
-          : "Final triage could not be completed. Please retry or contact a local agriculture adviser."
+        message
       );
+      return { ok: false, error: message };
     } finally {
+      voiceTriageLockRef.current = false;
       setIsSubmittingTriage(false);
     }
   };
+
+  runVoiceTriageRef.current = handleRunFinalTriage;
 
   const handleResetCase = () => {
     disconnectLiveVoice();
@@ -1155,7 +1253,7 @@ function KhetiLensAppContent() {
             onEditTranscriptTurn={handleEditTranscriptTurn}
             onDeleteFrame={handleDeleteFrame}
             onCancelCase={handleResetCase}
-            onRunFinalTriage={handleRunFinalTriage}
+            onRunFinalTriage={async () => { await handleRunFinalTriage(); }}
             onOpenProductLabelCamera={handleOpenProductLabelCamera}
           />
         )}
@@ -1179,6 +1277,7 @@ function KhetiLensAppContent() {
             }
             onRetakeScan={() => setStage("SCAN")}
             onStartNewCase={handleResetCase}
+            onRegisterVoiceHandoff={handleRegisterVoiceHandoff}
           />
         )}
       </main>

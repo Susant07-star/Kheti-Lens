@@ -28,10 +28,10 @@ export async function POST(request: Request) {
 
   if (
     typeof rawPayload === "object" && rawPayload !== null &&
-    "mode" in rawPayload && (rawPayload as { mode?: unknown }).mode === "adviser_scribe"
+    "mode" in rawPayload && ["adviser_scribe", "case_follow_up"].includes(String((rawPayload as { mode?: unknown }).mode))
   ) {
     return NextResponse.json(
-      { code: "USE_CASE_SCRIBE_ROUTE", error: "Adviser scribe sessions require case authorization." },
+      { code: "USE_CASE_SCRIBE_ROUTE", error: "Case voice sessions require case authorization." },
       { status: 400, headers: NO_STORE_HEADERS }
     );
   }
