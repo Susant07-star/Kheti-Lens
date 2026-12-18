@@ -129,16 +129,18 @@ export default function KhetiLensApp() {
 
   const appendLedger = useCallback(
     (entry: Omit<EvidenceLedgerEntry, "id" | "timestamp">) => {
+      const id = `led-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`;
       setLedger((prev) => [
         {
           ...entry,
-          id: `led-${Date.now().toString(36)}-${Math.random()
-            .toString(36)
-            .slice(2, 6)}`,
+          id,
           timestamp: new Date().toISOString(),
         },
         ...prev,
       ]);
+      return id;
     },
     []
   );
@@ -426,12 +428,16 @@ export default function KhetiLensApp() {
   };
 
   const handleAddFarmerFact = (factText: string) => {
-    appendLedger({
+    return appendLedger({
       type: "FARMER_FACT",
       label: factText,
       content: factText,
       editable: true,
     });
+  };
+
+  const handleRemoveFarmerFact = (entryId: string) => {
+    setLedger((prev) => prev.filter((entry) => entry.id !== entryId));
   };
 
   const handleEditTranscriptTurn = (turnId: string, updatedText: string) => {
@@ -1009,6 +1015,7 @@ export default function KhetiLensApp() {
             onToggleMute={handleToggleMute}
             onFarmerNotesChange={setFarmerNotes}
             onAddFarmerFact={handleAddFarmerFact}
+            onRemoveFarmerFact={handleRemoveFarmerFact}
             onEditTranscriptTurn={handleEditTranscriptTurn}
             onDeleteFrame={handleDeleteFrame}
             onCancelCase={handleResetCase}
