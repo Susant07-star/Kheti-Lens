@@ -49,30 +49,44 @@ describe("parseNepalPhoneCandidate & doesSourceTextContainPhone", () => {
 describe("fetchAgricultureContactsContext", () => {
   const fixedNow = () => new Date("2026-12-17T14:30:00.000Z");
 
-  it("rotates through comma-separated independent keys after rate limits", async () => {
+  it("rotates through comma-separated keys after rate limits and upstream failures", async () => {
     let tavilyRequestCount = 0;
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-      if (String(input) !== "https://api.tavily.com/search") {
-        return new Response("Not Found", { status: 404 });
+      if (String(input) === "https://api.tavily.com/search") {
+        tavilyRequestCount += 1;
+        const authorization = new Headers(init?.headers).get("Authorization");
+        if (tavilyRequestCount === 1) {
+          expect(authorization).toBe("Bearer primary-tavily-key");
+          return new Response("rate limited", {
+            status: 429,
+            headers: { "Retry-After": "12" },
+          });
+        }
+        if (tavilyRequestCount === 2) {
+          expect(authorization).toBe("Bearer first-backup-key");
+          return new Response("upstream unavailable", { status: 503 });
+        }
+        expect(authorization).toBe("Bearer second-backup-key");
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: "Agriculture Knowledge Center Kavrepalanchok",
+                url: "https://akc.kavrepalanchok.gov.np/contact",
+                content: "Official agriculture office for Kavrepalanchok District.",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
       }
-
-      tavilyRequestCount += 1;
-      const authorization = new Headers(init?.headers).get("Authorization");
-      if (tavilyRequestCount === 1) {
-        expect(authorization).toBe("Bearer primary-tavily-key");
-        return new Response("rate limited", {
-          status: 429,
-          headers: { "Retry-After": "12" },
-        });
+      if (String(input) === "https://akc.kavrepalanchok.gov.np/contact") {
+        return new Response(
+          "<html><body>Agriculture Knowledge Center Kavrepalanchok</body></html>",
+          { status: 200 }
+        );
       }
-
-      if (tavilyRequestCount === 2) {
-        expect(authorization).toBe("Bearer first-backup-key");
-        return new Response("rate limited", { status: 429 });
-      }
-
-      expect(authorization).toBe("Bearer second-backup-key");
-      return new Response(JSON.stringify({ results: [] }), { status: 200 });
+      return new Response("Not Found", { status: 404 });
     });
 
     const envelope = await fetchAgricultureContactsContext(
@@ -94,9 +108,110 @@ describe("fetchAgricultureContactsContext", () => {
 
     expect(tavilyRequestCount).toBe(3);
     expect(envelope.status).toBe("no_verified_contact");
-    expect(fetchMock.mock.calls.some(([input]) =>
-      String(input).includes("nominatim.openstreetmap.org")
-    )).toBe(false);
+    expect(envelope.data?.contacts).toHaveLength(1);
+  });
+
+  it("runs an advanced municipality fallback and accepts office terms in result content", async () => {
+    let tavilyRequestCount = 0;
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === "https://api.tavily.com/search") {
+        tavilyRequestCount += 1;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        if (tavilyRequestCount === 1) {
+          expect(body.search_depth).toBe("basic");
+          return new Response(JSON.stringify({ results: [] }), { status: 200 });
+        }
+
+        expect(body.search_depth).toBe("advanced");
+        expect(body.max_results).toBe(12);
+        expect(body.query).toContain("Panchkhal Municipality");
+        expect(body.query).toContain("कृषि शाखा");
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: "Panchkhal Municipality Contact Directory",
+                url: "https://panchkhalmun.gov.np/contact",
+                content:
+                  "Agriculture Section (Krishi Shakha) serving Panchkhal Municipality, Kavrepalanchok.",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "https://panchkhalmun.gov.np/contact") {
+        return new Response(
+          "<html><body>Agriculture Section serving Panchkhal Municipality</body></html>",
+          { status: 200 }
+        );
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: { TAVILY_API_KEY: "test-tavily-key" },
+      }
+    );
+
+    expect(tavilyRequestCount).toBe(2);
+    expect(envelope.data?.contacts).toHaveLength(1);
+    expect(envelope.data?.contacts[0].source_url).toBe(
+      "https://panchkhalmun.gov.np/contact"
+    );
+    expect(envelope.data?.contacts[0].phone_e164).toBeNull();
+  });
+
+  it("keeps a relevant official listing when its source temporarily returns HTTP 503", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === "https://api.tavily.com/search") {
+        return new Response(
+          JSON.stringify({
+            results: [
+              {
+                title: "Agriculture Knowledge Center Kavrepalanchok",
+                url: "https://akc.kavrepalanchok.gov.np/contact",
+                content: "Official agriculture office for Kavrepalanchok District.",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url === "https://akc.kavrepalanchok.gov.np/contact") {
+        return new Response("Temporarily unavailable", { status: 503 });
+      }
+      return new Response("Not Found", { status: 404 });
+    });
+
+    const envelope = await fetchAgricultureContactsContext(
+      {
+        mode: "manual_locality",
+        district: "Kavrepalanchok",
+        municipality: "Panchkhal Municipality",
+        confirmed_at: "2026-12-17T14:25:00.000Z",
+      },
+      {
+        fetchImpl: fetchMock,
+        now: fixedNow,
+        env: { TAVILY_API_KEY: "test-tavily-key" },
+      }
+    );
+
+    expect(envelope.data?.contacts).toHaveLength(1);
+    expect(envelope.data?.contacts[0].verification_status).toBe("unverified");
+    expect(envelope.data?.contacts[0].phone_e164).toBeNull();
   });
 
   it("verifies phone numbers against cited source HTML, attaches sourced Nominatim office coordinates, and withholds phone_e164 for unverified numbers", async () => {
@@ -163,13 +278,17 @@ describe("fetchAgricultureContactsContext", () => {
       }
 
       if (url.startsWith("https://nominatim.openstreetmap.org/search")) {
-        if (url.includes("Bharatpur")) {
+        const geocodeQuery = new URL(url).searchParams.get("q") ?? "";
+        expect(geocodeQuery).toContain("Bharatpur");
+        expect(geocodeQuery).toContain("Chitwan");
+        if (geocodeQuery.includes("Bharatpur Metropolitan City Agriculture Section")) {
           return new Response(
             JSON.stringify([
               {
                 lat: "27.673224",
                 lon: "84.438268",
-                display_name: "Bharatpur Metropolitan City Office, Chitwan, Nepal",
+                display_name:
+                  "Bharatpur Metropolitan City Agriculture Section, Chitwan, Nepal",
               },
             ]),
             { status: 200 }
@@ -220,9 +339,10 @@ describe("fetchAgricultureContactsContext", () => {
       latitude: 27.673224,
       longitude: 84.438268,
       location_source: "OpenStreetMap Nominatim (Nepal office lookup)",
-      address_label: "Bharatpur Metropolitan City Office, Chitwan, Nepal",
+      address_label:
+        "Bharatpur Metropolitan City Agriculture Section, Chitwan, Nepal",
       maps_url:
-        "https://www.openstreetmap.org/?mlat=27.673224&mlon=84.438268#map=15/27.673224/84.438268",
+        "https://www.google.com/maps/search/?api=1&query=27.673224%2C84.438268",
     });
 
     const unverifiedContact = envelope.data!.contacts[1];
@@ -401,8 +521,8 @@ describe("POST /api/research/contacts", () => {
   it("returns 200 with normalized agriculture contacts envelope and no-store header", async () => {
     vi.stubEnv("TAVILY_API_KEY", "test-tavily-key");
 
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response(
         JSON.stringify({ results: [] }),
         { status: 200, headers: { "Content-Type": "application/json" } }
       )

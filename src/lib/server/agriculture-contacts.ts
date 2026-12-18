@@ -16,6 +16,7 @@ const SOURCE_VERIFY_TIMEOUT_MS = 4_000;
 const NOMINATIM_TIMEOUT_MS = 4_000;
 const MAX_CONTACTS_RETURNED = 4;
 const MAX_TAVILY_SEARCH_RESULTS = 8;
+const MAX_TAVILY_FALLBACK_RESULTS = 12;
 const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 const NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search";
 
@@ -23,7 +24,11 @@ export const AGRICULTURE_CONTACTS_SOURCE =
   "Tavily Search + Official Nepal Government Source Verification (Krishi Gyan Kendra / Municipal Krishi Shakha)";
 
 class TavilySearchError extends Error {
-  constructor(message: string, public readonly status?: number) {
+  constructor(
+    message: string,
+    public readonly status?: number,
+    public readonly retryable = false
+  ) {
     super(message);
     this.name = "TavilySearchError";
   }
@@ -206,18 +211,10 @@ async function lookupSourcedNepalOfficeLocation(params: {
   fetchImpl: typeof fetch;
 }): Promise<VerifiedOfficeLocation | undefined> {
   const queries = [
-    `${params.organizationName}, ${params.district}, Nepal`,
+    [params.organizationName, params.municipality, params.district, "Nepal"]
+      .filter(Boolean)
+      .join(", "),
   ];
-
-  // Allow municipal building lookup ONLY if the contact is explicitly a municipal agriculture office.
-  if (
-    params.municipality &&
-    /municipality|metropolitan|rural municipality|krishi shakha|पालिका|नगरपालिका/i.test(
-      params.organizationName
-    )
-  ) {
-    queries.push(`${params.municipality} Office, ${params.district}, Nepal`);
-  }
 
   for (const query of queries) {
     try {
@@ -259,13 +256,24 @@ async function lookupSourcedNepalOfficeLocation(params: {
         typeof first.display_name === "string" && first.display_name.trim().length > 0
           ? first.display_name.trim()
           : `${params.organizationName}, ${params.district}`;
+      const normalizedDisplayName = normalizeLocalityForMatching(displayName);
+      const municipality = normalizeLocalityForMatching(params.municipality);
+      const district = normalizeLocalityForMatching(params.district);
+      const localityMatches = Boolean(
+        (municipality && normalizedDisplayName.includes(municipality)) ||
+          (district && normalizedDisplayName.includes(district))
+      );
+      const officeNameMatches = mentionsAgricultureExtensionOffice(displayName);
+      if (!localityMatches || !officeNameMatches) {
+        continue;
+      }
 
       return {
         latitude: roundedLat,
         longitude: roundedLon,
         location_source: "OpenStreetMap Nominatim (Nepal office lookup)",
         address_label: displayName,
-        maps_url: `https://www.openstreetmap.org/?mlat=${roundedLat}&mlon=${roundedLon}#map=15/${roundedLat}/${roundedLon}`,
+        maps_url: `https://www.google.com/maps/search/?api=1&query=${roundedLat}%2C${roundedLon}`,
       };
     } catch {
       continue;
@@ -330,6 +338,22 @@ function buildTavilyContactsQuery(localityQuery: string): string {
   return `Find the official contact page and published phone number for agriculture extension serving "${localityQuery}": District Agriculture Development Office (ADO), Agriculture Knowledge Center (Krishi Gyan Kendra / AKC), Municipal Agriculture Section (Krishi Shakha), or JTA. Prefer official contact pages on site:gov.np. Exclude livestock-only research, veterinary, and training centers.`;
 }
 
+function buildTavilyContactsFallbackQueries(locality: {
+  district: string;
+  municipality: string;
+}): string[] {
+  const queries = [
+    locality.municipality
+      ? `${locality.municipality} Krishi Shakha कृषि शाखा JTA agriculture section official contact Nepal`
+      : "",
+    locality.district
+      ? `${locality.district} Agriculture Knowledge Center Krishi Gyan Kendra कृषि ज्ञान केन्द्र AKC JTA official contact Nepal`
+      : "",
+  ];
+
+  return Array.from(new Set(queries.map((query) => query.trim()).filter(Boolean)));
+}
+
 function parseTavilySearchResults(payload: unknown): TavilySearchResult[] {
   if (!isRecord(payload) || !Array.isArray(payload.results)) {
     throw new TavilySearchError(
@@ -368,6 +392,8 @@ async function searchTavilyContacts(params: {
   query: string;
   timeoutMs: number;
   fetchImpl: typeof fetch;
+  searchDepth?: "basic" | "advanced";
+  maxResults?: number;
 }): Promise<TavilySearchResult[]> {
   let response: Response;
   try {
@@ -380,8 +406,8 @@ async function searchTavilyContacts(params: {
       },
       body: JSON.stringify({
         query: params.query,
-        search_depth: "basic",
-        max_results: MAX_TAVILY_SEARCH_RESULTS,
+        search_depth: params.searchDepth ?? "basic",
+        max_results: params.maxResults ?? MAX_TAVILY_SEARCH_RESULTS,
         country: "nepal",
         include_answer: false,
         include_raw_content: "text",
@@ -390,7 +416,11 @@ async function searchTavilyContacts(params: {
       signal: AbortSignal.timeout(params.timeoutMs),
     });
   } catch {
-    throw new TavilySearchError("Tavily Search request failed or timed out.");
+    throw new TavilySearchError(
+      "Tavily Search request failed or timed out.",
+      undefined,
+      true
+    );
   }
 
   if (!response.ok) {
@@ -405,7 +435,8 @@ async function searchTavilyContacts(params: {
       `Tavily Search failed with HTTP ${response.status}${
         retryAfter ? ` (Retry-After: ${retryAfter})` : ""
       }.`,
-      response.status
+      response.status,
+      response.status === 429 || response.status >= 500
     );
   }
 
@@ -424,6 +455,8 @@ async function searchTavilyWithKeyFailover(params: {
   query: string;
   timeoutMs: number;
   fetchImpl: typeof fetch;
+  searchDepth?: "basic" | "advanced";
+  maxResults?: number;
 }): Promise<TavilySearchResult[]> {
   for (let index = 0; index < params.apiKeys.length; index += 1) {
     try {
@@ -432,12 +465,14 @@ async function searchTavilyWithKeyFailover(params: {
         query: params.query,
         timeoutMs: params.timeoutMs,
         fetchImpl: params.fetchImpl,
+        searchDepth: params.searchDepth,
+        maxResults: params.maxResults,
       });
     } catch (error) {
       const hasNextKey = index < params.apiKeys.length - 1;
       if (
         !(error instanceof TavilySearchError) ||
-        error.status !== 429 ||
+        !error.retryable ||
         !hasNextKey
       ) {
         throw error;
@@ -483,7 +518,7 @@ function isRelevantLocalAgricultureResult(
   }
 ): boolean {
   const searchableText = `${result.title} ${result.content} ${result.url}`;
-  if (!mentionsAgricultureExtensionOffice(result.title)) {
+  if (!mentionsAgricultureExtensionOffice(searchableText)) {
     return false;
   }
 
@@ -658,10 +693,12 @@ async function fetchOfficialSourceDetails(params: {
       signal: AbortSignal.timeout(SOURCE_VERIFY_TIMEOUT_MS),
     });
 
-    if (
-      !response.ok ||
-      (response.url && !isOfficialNepalGovernmentUrl(response.url))
-    ) {
+    if (!response.ok) {
+      return response.status >= 500
+        ? { phoneCandidate: null, phoneDisplay: null }
+        : null;
+    }
+    if (response.url && !isOfficialNepalGovernmentUrl(response.url)) {
       return null;
     }
 
@@ -694,7 +731,9 @@ async function fetchOfficialSourceDetails(params: {
         verifiedCandidate?.display ?? rawContentCandidate?.display ?? null,
     };
   } catch {
-    return null;
+    // A timeout/network exception does not invalidate a relevant official
+    // Tavily listing. Keep its office entry, but expose no unverified number.
+    return { phoneCandidate: null, phoneDisplay: null };
   }
 }
 
@@ -752,6 +791,7 @@ export async function fetchAgricultureContactsContext(
   }
 
   let searchResults: TavilySearchResult[];
+  let contacts: AgricultureContactItem[];
   try {
     searchResults = await searchTavilyWithKeyFailover({
       apiKeys: tavilyApiKeys,
@@ -759,6 +799,37 @@ export async function fetchAgricultureContactsContext(
       fetchImpl,
       timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     });
+
+    contacts = await normalizeTavilyContacts({
+      searchResults,
+      retrievedAt,
+      district: locality.district,
+      municipality: locality.municipality,
+      fetchImpl,
+    });
+
+    if (contacts.length === 0) {
+      for (const query of buildTavilyContactsFallbackQueries(locality)) {
+        const fallbackResults = await searchTavilyWithKeyFailover({
+          apiKeys: tavilyApiKeys,
+          query,
+          fetchImpl,
+          timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+          searchDepth: "advanced",
+          maxResults: MAX_TAVILY_FALLBACK_RESULTS,
+        });
+        contacts = await normalizeTavilyContacts({
+          searchResults: fallbackResults,
+          retrievedAt,
+          district: locality.district,
+          municipality: locality.municipality,
+          fetchImpl,
+        });
+        if (contacts.length > 0) {
+          break;
+        }
+      }
+    }
   } catch (error) {
     return buildUnavailableEnvelope({
       retrievedAt,
@@ -769,14 +840,6 @@ export async function fetchAgricultureContactsContext(
           : "Tavily Search request failed.",
     });
   }
-
-  const contacts = await normalizeTavilyContacts({
-    searchResults,
-    retrievedAt,
-    district: locality.district,
-    municipality: locality.municipality,
-    fetchImpl,
-  });
 
   const genericReferralNote = buildGenericReferralNote(
     locality.district,

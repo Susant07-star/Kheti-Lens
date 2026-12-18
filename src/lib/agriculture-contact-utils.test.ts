@@ -25,7 +25,7 @@ function makeContact(
       ? {
           ...office,
           location_source: "OpenStreetMap Nominatim (Nepal office lookup)",
-          maps_url: "https://www.openstreetmap.org/",
+          maps_url: "https://www.google.com/maps/",
         }
       : undefined,
   };

@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Camera, Download, Loader2, RefreshCcw, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Camera, Download, Loader2, MapPin, Phone, RefreshCcw, ShieldCheck } from "lucide-react";
 import { t } from "@/data/i18n";
+import { rankAgricultureContacts } from "@/lib/agriculture-contact-utils";
 import { downloadEvidencePacketPdf } from "@/lib/summary-pdf";
 import type {
   AgricultureContactsContextData,
@@ -19,6 +20,298 @@ import type {
 } from "@/types/ui";
 import type { FinalTriageReport } from "@/types/triage";
 
+function buildGoogleMapsUrls(query: string, apiKey: string, coordinates?: string) {
+  const mapQuery = coordinates ?? query;
+  const searchUrl = new URL("https://www.google.com/maps/search/");
+  searchUrl.searchParams.set("api", "1");
+  searchUrl.searchParams.set("query", mapQuery);
+
+  const directionsUrl = new URL("https://www.google.com/maps/dir/");
+  directionsUrl.searchParams.set("api", "1");
+  directionsUrl.searchParams.set("destination", mapQuery);
+
+  const embedUrl = apiKey
+    ? new URL(
+        `https://www.google.com/maps/embed/v1/${coordinates ? "place" : "search"}`
+      )
+    : null;
+  if (embedUrl) {
+    embedUrl.searchParams.set("key", apiKey);
+    embedUrl.searchParams.set("q", mapQuery);
+  }
+
+  return {
+    embed: embedUrl?.toString() ?? null,
+    open: searchUrl.toString(),
+    directions: directionsUrl.toString(),
+  };
+}
+
+function getOfficeMapUrls(
+  latitude: number,
+  longitude: number,
+  query: string,
+  apiKey: string
+) {
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < 26 ||
+    latitude > 30.6 ||
+    longitude < 80 ||
+    longitude > 88.3
+  ) {
+    return null;
+  }
+
+  return buildGoogleMapsUrls(query, apiKey, `${latitude},${longitude}`);
+}
+
+function AgricultureOfficeMapCard({
+  language,
+  area,
+  envelope,
+  loading,
+  onRetry,
+}: {
+  language: Language;
+  area: UiConfirmedArea;
+  envelope: ContextEnvelope<AgricultureContactsContextData> | null;
+  loading: boolean;
+  onRetry: () => void;
+}) {
+  const isNepali = language === "ne";
+  const googleMapsApiKey = process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY ?? "";
+  const rankedContacts = rankAgricultureContacts(
+    area,
+    envelope?.data?.contacts ?? []
+  );
+  const mappedOffice = rankedContacts.find((entry) => {
+    const location = entry.contact.office_location;
+    return Boolean(
+      location &&
+        Number.isFinite(location.latitude) &&
+        Number.isFinite(location.longitude) &&
+        location.latitude >= 26 &&
+        location.latitude <= 30.6 &&
+        location.longitude >= 80 &&
+        location.longitude <= 88.3
+    );
+  });
+  const listedOffice = mappedOffice ?? rankedContacts[0] ?? null;
+  const contact = listedOffice?.contact ?? null;
+  const officeLocation = mappedOffice?.contact.office_location;
+  const areaName = isNepali ? area.displayLabelNe : area.displayLabelEn;
+  const mapSearchQuery = [
+    contact?.organization_name,
+    contact?.service_area,
+    area.municipality,
+    area.district,
+    "Nepal",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const officeMapUrls = officeLocation
+    ? getOfficeMapUrls(
+        officeLocation.latitude,
+        officeLocation.longitude,
+        mapSearchQuery,
+        googleMapsApiKey
+      )
+    : null;
+  const mapUrls =
+    officeMapUrls ?? buildGoogleMapsUrls(mapSearchQuery, googleMapsApiKey);
+  const hasGpsDistance =
+    Boolean(
+      officeMapUrls &&
+        area.mode === "GPS_CONFIRMED" &&
+        listedOffice &&
+        listedOffice.distanceKm !== null
+    );
+
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white ring-1 ring-emerald-900/10">
+      <div className="grid sm:grid-cols-[minmax(0,0.9fr)_minmax(16rem,1.1fr)]">
+        <div className="min-w-0 p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#EAF6EF] text-[#0F3D2E]">
+              <MapPin aria-hidden="true" className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold leading-snug text-[#123D2F]">
+                {hasGpsDistance
+                  ? isNepali
+                    ? "नजिकको सूचीबद्ध कृषि कार्यालय"
+                    : "Closest listed office with a mapped location"
+                  : isNepali
+                    ? "यस क्षेत्रको कृषि कार्यालय"
+                    : contact
+                      ? "Agriculture contact for this area"
+                      : "Agriculture office for this area"}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                {isNepali ? areaName : `Serving ${areaName}`}
+              </p>
+            </div>
+          </div>
+
+          {contact ? (
+            <div className="mt-4 border-l-2 border-emerald-200 pl-3">
+              <h3 className="break-words text-sm font-bold text-stone-900">
+                {contact.organization_name}
+              </h3>
+              {contact.service_area && (
+                <p className="mt-1 break-words text-xs text-stone-600">
+                  {contact.service_area}
+                </p>
+              )}
+              <div className="mt-2 flex items-start gap-2 text-xs">
+                <Phone aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-800" />
+                {contact.phone_e164 ? (
+                  <a
+                    href={`tel:${contact.phone_e164}`}
+                    className="font-semibold text-emerald-900 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+                  >
+                    {contact.phone_display ?? contact.phone_e164}
+                  </a>
+                ) : contact.phone_display ? (
+                  <span className="break-words text-stone-700">
+                    {contact.phone_display} · {isNepali ? "नम्बर अप्रमाणित" : "unverified number"}
+                  </span>
+                ) : (
+                  <span className="text-stone-600">
+                    {isNepali ? "सार्वजनिक फोन नम्बर छैन" : "No public phone listed"}
+                  </span>
+                )}
+              </div>
+              <a
+                href={contact.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-900 underline underline-offset-2 hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+              >
+                {isNepali ? "आधिकारिक सम्पर्क विवरण" : "Official contact listing"}
+                <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          ) : (
+            <div className="mt-4 rounded-xl bg-stone-50 p-3 text-xs leading-relaxed text-stone-700">
+              <p>
+                {loading
+                  ? isNepali
+                    ? "स्थानीय कृषि कार्यालय खोज्दैछ..."
+                    : "Searching for local agriculture offices..."
+                  : envelope?.status === "unavailable"
+                    ? isNepali
+                      ? "कृषि कार्यालय खोज अहिले उपलब्ध छैन।"
+                      : "Office search is temporarily unavailable."
+                    : isNepali
+                      ? "यस क्षेत्रका लागि आधिकारिक कृषि कार्यालय भेटिएन। नजिकको पालिका कृषि शाखामा सोध्नुहोस्।"
+                      : "No matching official agriculture office listing was found for this area. Ask your municipal Agriculture Section."}
+              </p>
+              {!loading && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="mt-2 min-h-9 rounded-lg px-2 font-bold text-emerald-900 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+                >
+                  {isNepali ? "फेरि खोज्नुहोस्" : "Try again"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {mapUrls && hasGpsDistance && listedOffice?.distanceKm != null && (
+            <p className="mt-3 text-xs font-semibold tabular-nums text-stone-700">
+              ~{listedOffice.distanceKm.toFixed(1)} km {isNepali ? "सीधा दूरी" : "straight-line"}
+            </p>
+          )}
+        </div>
+
+        <div className="min-w-0 border-t border-stone-100 bg-[#F5F7F2] p-2.5 sm:border-t-0 sm:border-l sm:p-3">
+          {mapUrls.embed ? (
+            <>
+              <iframe
+                title={
+                  isNepali
+                    ? `${contact?.organization_name ?? areaName} को नक्सा`
+                    : `Map showing ${contact?.organization_name ?? areaName}`
+                }
+                src={mapUrls.embed}
+                loading="lazy"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                className="h-48 w-full rounded-xl border-0 sm:h-56"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-2">
+                <span className="text-[10px] text-stone-500">Google Maps</span>
+                <a
+                  href={mapUrls.open}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#0F3D2E] hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+                >
+                  {isNepali ? "Google नक्सा खोल्नुहोस्" : "Open in Google Maps"}
+                  <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </a>
+                {contact && (
+                  <a
+                    href={mapUrls.directions}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#0F3D2E] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+                  >
+                    {isNepali ? "दिशानिर्देश" : "Directions"}
+                    <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+                  </a>
+                )}
+              </div>
+              <p className="px-1 pb-1 text-[10px] leading-relaxed text-stone-500">
+                {isNepali
+                  ? "नक्साको पिन सार्वजनिक स्रोतमा आधारित छ; जानुअघि कार्यालयसँग स्थान पुष्टि गर्नुहोस्।"
+                  : "The office pin is based on public map data; confirm the address before traveling."}
+              </p>
+            </>
+          ) : (
+            <div className="flex min-h-48 flex-col justify-center rounded-xl border border-dashed border-stone-300 bg-white/70 p-4 text-center sm:min-h-56">
+              <MapPin aria-hidden="true" className="mx-auto h-5 w-5 text-stone-400" />
+              <p className="mt-2 text-xs font-bold text-stone-700">
+                {isNepali ? "Google नक्सामा कार्यालय हेर्नुहोस्" : "Open the office in Google Maps"}
+              </p>
+              <p className="mx-auto mt-1 max-w-xs text-[11px] leading-relaxed text-stone-500">
+                {contact
+                  ? isNepali
+                    ? "Google नक्सामा यो कार्यालयको खोज नतिजा खोल्नुहोस्।"
+                    : "The office search will open in Google Maps."
+                  : isNepali
+                    ? "यो पालिका र जिल्लामा JTA वा कृषि ज्ञान केन्द्र खोज्नुहोस्।"
+                    : "Search for a JTA or Agriculture Knowledge Center in this municipality and district."}
+              </p>
+              {(contact || area.municipality || area.district) && (
+                <a
+                  href={mapUrls.open}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mx-auto mt-2 inline-flex min-h-9 items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#0F3D2E] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-800"
+                >
+                  {isNepali
+                    ? contact
+                      ? "नक्सामा कार्यालय खोज्नुहोस्"
+                      : "यो क्षेत्र नक्सामा खोज्नुहोस्"
+                    : contact
+                      ? "Search this office on Google Maps"
+                      : "Search JTA offices on Google Maps"}
+                  <ArrowUpRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 interface TriageResultViewProps {
   language: Language;
   area: UiConfirmedArea;
@@ -32,7 +325,9 @@ interface TriageResultViewProps {
   agricultureContactsEnvelope:
     | ContextEnvelope<AgricultureContactsContextData>
     | null;
+  agricultureContactsLoading: boolean;
   pregeneratedPdfPromise?: Promise<Blob> | null;
+  onRetryAgricultureContacts: () => void;
   onRetakeScan: () => void;
   onStartNewCase: () => void;
 }
@@ -48,7 +343,9 @@ export function TriageResultView({
   weatherEnvelope,
   nearbyReportsEnvelope,
   agricultureContactsEnvelope,
+  agricultureContactsLoading,
   pregeneratedPdfPromise,
+  onRetryAgricultureContacts,
   onRetakeScan,
   onStartNewCase,
 }: TriageResultViewProps) {
@@ -249,6 +546,14 @@ export function TriageResultView({
           ? "प्रमाण प्याकेट PDF डाउनलोड"
           : "Download Evidence Packet PDF"}
       </button>
+
+      <AgricultureOfficeMapCard
+        language={language}
+        area={area}
+        envelope={agricultureContactsEnvelope}
+        loading={agricultureContactsLoading}
+        onRetry={onRetryAgricultureContacts}
+      />
 
       <div className="grid grid-cols-2 gap-2.5">
         <button
