@@ -1,6 +1,6 @@
 # Kheti Lens
 
-Kheti Lens is a mobile-first, Nepali-English crop consultation prototype. It combines a consent-based voice-and-camera session, a bounded evidence review, structured crop triage, and an optional handoff to an agriculture adviser. It is decision support, not a confirmed diagnosis or a replacement for local expert advice.
+Built during **U-TEC Hackathon Gamma**, Kheti Lens is a mobile-first, Nepali-English crop consultation prototype. It combines a consent-based voice-and-camera session, a bounded evidence review, structured crop triage, and an optional handoff to an agriculture adviser. It is decision support, not a confirmed diagnosis or a replacement for local expert advice.
 
 This repository contains working application code, but external-service configuration and live acceptance are required for several workflows. Read [the developer handoff](./DEVELOPER_HANDOFF.md) for the code map, setup details, known limitations, and outstanding acceptance checks.
 
@@ -73,7 +73,7 @@ Do not use real farmer data until row-level security, farmer/adviser role isolat
 - `src/lib/server/sql/` — Ordered Supabase/PostgreSQL migrations.
 - `src/types/` — Shared context, Live, triage, and UI contracts.
 - `public/` — Service worker, offline notice, and microphone AudioWorklet.
-- `docs/` — Product rationale, execution gates, team ownership, and submission materials.
+- `docs/` — Public project proposal and Round 2 submission.
 
 ## Important implementation limits
 
@@ -86,7 +86,5 @@ Do not use real farmer data until row-level security, farmer/adviser role isolat
 ## Project references
 
 - [Product and safety proposal](./docs/PROJECT_PROPOSAL.md)
-- [Hackathon execution guide and acceptance gates](./docs/HACKATHON_EXECUTION_GUIDE.md)
-- [Team ownership](./docs/TEAM_WORK_SPLIT.md)
 - [Judge-facing submission](./docs/ROUND_2_SUBMISSION.md)
 - [Current implementation handoff](./DEVELOPER_HANDOFF.md)
